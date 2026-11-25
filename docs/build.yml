@@ -1,0 +1,87 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to attach the APK to a GitHub release on tags
+
+jobs:
+  # buddy-run's translation of each agent's output, on recorded runs (linux/test/run.sh); jq comes with the runner
+  helper-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Test the helper on recorded agent output
+        run: bash linux/test/run.sh
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true # proot and libandroid-shmem (third_party/)
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      # proot, talloc, libandroid-shmem and the pty helper, from source with a fixed NDK
+      - name: Build native libraries
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" native/build.sh
+        env:
+          NDK_VERSION: 27.2.12479018
+
+      # Release signing: uses repository secrets if set, otherwise generates a signing key so CI always outputs an installable APK.
+      - name: Decode or generate signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BUDDY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.BUDDY_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "BUDDY_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "BUDDY_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" -storepass buddypad \
+              -alias buddy -keypass buddypad -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Buddy Pad, OU=Dev, O=BuddyPad, L=Local, ST=Local, C=CN"
+            echo "BUDDY_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "BUDDY_KEYSTORE_PASSWORD=buddypad" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        run: ./gradlew --no-daemon assembleGithubRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          apk=$(find app/build/outputs/apk/github/release -name '*.apk' | head -1)
+          cp "$apk" "dist/buddy-pad-${GITHUB_REF_NAME//\//-}.apk"
+          cp "$apk" "dist/buddy-pad.apk"
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: buddy-pad-apk
+          path: dist/*.apk
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.apk --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.apk --title "Buddy Pad $GITHUB_REF_NAME" --generate-notes
+          fi

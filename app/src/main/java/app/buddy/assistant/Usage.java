@@ -1,0 +1,226 @@
+package app.buddy.assistant;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.format.DateUtils;
+import org.json.JSONObject;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * How much of the plan is used: the 5-hour and weekly windows from Claude Code's rate_limit_event, Codex's session log,
+ * and Antigravity's `agy -p /usage`, kept per agent and account (another account's numbers never show after a sign-in
+ * change). Scheduled tasks and rules spend the plan unattended, so a chat says once per window when it passes 80% and 95%.
+ */
+final class Usage {
+    private static final String FIVE = "five_hour", WEEK = "seven_day";
+    private static final AtomicBoolean agyRefreshing = new AtomicBoolean(false);
+
+    private Usage() {
+    }
+
+    private static SharedPreferences sp(Context c, String agent) {
+        return c.getSharedPreferences("usage_" + agent, Context.MODE_PRIVATE);
+    }
+
+    private static String acctEmail(String agent) {
+        String e = Account.of(agent).email;
+        return e == null ? "" : e;
+    }
+
+    /** The agents that report their plan's limits (the others' tools don't say). */
+    static boolean reports(String agent) {
+        return "claude".equals(agent) || "codex".equals(agent) || "agy".equals(agent);
+    }
+
+    /**
+     * A rate_limit_event from Claude Code / Codex / Antigravity: {rate_limit_info: {unifiedWindows: {five_hour|seven_day: {utilization,
+     * resetsAt}}, agyGroups?: {gemini_5h, gemini_week, claude_5h, claude_week}}}. Returns the warning to show in the chat, or null.
+     */
+    static String onEvent(Context c, String agent, JSONObject ev) {
+        if (!reports(agent)) return null;
+        JSONObject info = ev.optJSONObject("rate_limit_info");
+        JSONObject windows = info == null ? null : info.optJSONObject("unifiedWindows");
+        JSONObject groups = info == null ? null : info.optJSONObject("agyGroups");
+        if (windows == null && groups == null) return null;
+        SharedPreferences.Editor e = sp(c, agent).edit().putString("email", acctEmail(agent))
+                .putLong("at", System.currentTimeMillis());
+        if (groups != null) {
+            for (String k : new String[]{"gemini_5h", "gemini_week", "claude_5h", "claude_week"}) {
+                if (groups.has(k)) e.putInt(k, groups.optInt(k, -1));
+            }
+        }
+        String warning = null;
+        if (windows != null) {
+            for (String w : new String[]{FIVE, WEEK}) {
+                JSONObject o = windows.optJSONObject(w);
+                if (o == null || !o.has("utilization")) continue;
+                double u = o.optDouble("utilization", 0);
+                int pct = (int) Math.round(u > 1 ? u : u * 100);
+                long reset = o.optLong("resetsAt", 0) * 1000;
+                e.putInt(w, pct).putLong(w + "_reset", reset);
+                int level = pct >= 95 ? 95 : pct >= 80 ? 80 : 0;
+                String last = sp(c, agent).getString(w + "_warned", "");
+                int warned = last.startsWith(reset + ":") ? Integer.parseInt(last.substring(last.indexOf(':') + 1)) : 0;
+                if (level > warned) {
+                    e.putString(w + "_warned", reset + ":" + level);
+                    if (warning == null) warning = c.getString(FIVE.equals(w) ? R.string.usage_warn_five
+                            : R.string.usage_warn_week, pct, when(c, reset));
+                }
+            }
+        }
+        e.apply();
+        return warning;
+    }
+
+    /** Parse TSV output from `agy -p /usage` and save remaining & used percentages. Returns true if any row was parsed. */
+    static boolean parseAgyOutput(Context c, String stdout) {
+        if (stdout == null || stdout.isEmpty()) return false;
+        int g5 = -1, gw = -1, c5 = -1, cw = -1;
+        long fiveReset = 0, weekReset = 0;
+        int min5 = 101, minW = 101;
+        for (String line : stdout.split("\n")) {
+            String[] p = line.trim().split("\t");
+            if (p.length < 4 || !p[2].trim().endsWith("%")) continue;
+            String group = p[0].trim();
+            String kind = p[1].trim();
+            int rem;
+            try {
+                rem = Integer.parseInt(p[2].trim().replace("%", ""));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            long resetMs = 0;
+            try {
+                resetMs = Instant.parse(p[3].trim()).toEpochMilli();
+            } catch (Exception ignored) {
+                resetMs = System.currentTimeMillis() + 3600_000L;
+            }
+            boolean isFive = kind.contains("Five");
+            boolean isWeek = kind.contains("Week");
+            boolean isGemini = group.toLowerCase(java.util.Locale.ROOT).contains("gemini");
+            if (isFive) {
+                if (isGemini) g5 = rem; else c5 = rem;
+                if (rem < min5) { min5 = rem; fiveReset = resetMs; }
+            } else if (isWeek) {
+                if (isGemini) gw = rem; else cw = rem;
+                if (rem < minW) { minW = rem; weekReset = resetMs; }
+            }
+        }
+        if (g5 < 0 && gw < 0 && c5 < 0 && cw < 0) return false;
+        SharedPreferences.Editor e = sp(c, "agy").edit()
+                .putString("email", acctEmail("agy"))
+                .putLong("at", System.currentTimeMillis());
+        if (g5 >= 0) e.putInt("gemini_5h", g5);
+        if (gw >= 0) e.putInt("gemini_week", gw);
+        if (c5 >= 0) e.putInt("claude_5h", c5);
+        if (cw >= 0) e.putInt("claude_week", cw);
+        if (min5 <= 100) e.putInt(FIVE, Math.max(0, 100 - min5)).putLong(FIVE + "_reset", fiveReset);
+        if (minW <= 100) e.putInt(WEEK, Math.max(0, 100 - minW)).putLong(WEEK + "_reset", weekReset);
+        e.apply();
+        return true;
+    }
+
+    /** Refresh Antigravity quota in the background via `agy -p /usage` and run onDone on the main thread. */
+    static void refreshAgyAsync(Context c, Runnable onDone) {
+        if (!agyRefreshing.compareAndSet(false, true)) return;
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            try {
+                if (Linux.installed(app)) {
+                    String out = Linux.exec(app, "agy -p /usage --print-timeout 15s", 25);
+                    parseAgyOutput(app, out);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                agyRefreshing.set(false);
+                if (onDone != null) new Handler(Looper.getMainLooper()).post(onDone);
+            }
+        }, "agy-usage").start();
+    }
+
+    /** Compact remaining-quota badge for the floating Pad input bar, e.g. "G 79%/92% · C 56%/78%". */
+    static String padBadge(Context c, String agent) {
+        if (!reports(agent)) return null;
+        SharedPreferences p = sp(c, agent);
+        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) {
+            return "agy".equals(agent) ? "额度 ↻" : null;
+        }
+        if ("agy".equals(agent)) {
+            int g5 = p.getInt("gemini_5h", -1), gw = p.getInt("gemini_week", -1);
+            int c5 = p.getInt("claude_5h", -1), cw = p.getInt("claude_week", -1);
+            StringBuilder sb = new StringBuilder();
+            if (g5 >= 0 || gw >= 0) {
+                sb.append("G ");
+                sb.append(g5 >= 0 ? g5 + "%" : "-").append("/").append(gw >= 0 ? gw + "%" : "-");
+            }
+            if (c5 >= 0 || cw >= 0) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append("C ");
+                sb.append(c5 >= 0 ? c5 + "%" : "-").append("/").append(cw >= 0 ? cw + "%" : "-");
+            }
+            return sb.length() > 0 ? sb.toString() : "额度 ↻";
+        }
+        StringBuilder sb = new StringBuilder();
+        long now = System.currentTimeMillis();
+        if (p.contains(FIVE) && p.getLong(FIVE + "_reset", 0) >= now) {
+            sb.append("5h ").append(Math.max(0, 100 - p.getInt(FIVE, 0))).append("%");
+        }
+        if (p.contains(WEEK) && p.getLong(WEEK + "_reset", 0) >= now) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("周 ").append(Math.max(0, 100 - p.getInt(WEEK, 0))).append("%");
+        }
+        return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    /** "5-hour 62% · resets 16:40 / weekly 30% · resets Fri 09:00" for the signed-in account, or null when not known. */
+    static String line(Context c, String agent) {
+        return text(c, agent, false);
+    }
+
+    /** "5h 62% · week 30%", for under a chat's title, or null when not known. */
+    static String shortLine(Context c, String agent) {
+        return text(c, agent, true);
+    }
+
+    /** The higher of the two windows' use (percent), or -1 when not known. */
+    static int peak(Context c, String agent) {
+        if (!reports(agent)) return -1;
+        SharedPreferences p = sp(c, agent);
+        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return -1;
+        int max = -1;
+        for (String w : new String[]{FIVE, WEEK}) {
+            if (p.contains(w) && p.getLong(w + "_reset", 0) >= System.currentTimeMillis()) max = Math.max(max, p.getInt(w, 0));
+        }
+        return max;
+    }
+
+    private static String text(Context c, String agent, boolean brief) {
+        if (!reports(agent)) return null;
+        SharedPreferences p = sp(c, agent);
+        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return null;
+        if ("agy".equals(agent) && brief) {
+            String b = padBadge(c, agent);
+            if (b != null && !"额度 ↻".equals(b)) return b;
+        }
+        StringBuilder b = new StringBuilder();
+        for (String w : new String[]{FIVE, WEEK}) {
+            long reset = p.getLong(w + "_reset", 0);
+            if (!p.contains(w) || reset < System.currentTimeMillis()) continue; // a window that ended says nothing now
+            if (b.length() > 0) b.append(brief ? " · " : " / ");
+            boolean five = FIVE.equals(w);
+            b.append(brief ? c.getString(five ? R.string.usage_five_short : R.string.usage_week_short, p.getInt(w, 0))
+                    : c.getString(five ? R.string.usage_five : R.string.usage_week, p.getInt(w, 0), when(c, reset)));
+        }
+        return b.length() == 0 ? null : b.toString();
+    }
+
+    /** The reset time in the phone's format: the time today, otherwise with the weekday. */
+    private static String when(Context c, long t) {
+        int flags = DateUtils.FORMAT_SHOW_TIME;
+        if (!DateUtils.isToday(t)) flags |= DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_ABBREV_WEEKDAY;
+        return DateUtils.formatDateTime(c, t, flags);
+    }
+}
