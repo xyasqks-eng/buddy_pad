@@ -872,7 +872,7 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public android.view.WindowInsets onProgress(android.view.WindowInsets insets,
                                                          java.util.List<android.view.WindowInsetsAnimation> running) {
-                applyIme(insets);
+                if (!padMode()) applyIme(insets); // avoid per-frame WindowManager IPC lag in split Pad mode
                 return insets;
             }
         });
@@ -935,31 +935,34 @@ final class Bubble implements ChatHub.Listener {
         boolean hwKb = hasHardwareKeyboard();
         int slot = keyboardSlot();
         if (padMode()) {
-            // Compute true soft keyboard height from screen bottom (works even when MIUI/HyperOS reports insetIme=0).
+            // Only trust genuine bottom soft-keyboard heights (ignore bogus/floating imeTop above 40% of screen).
             Rect sc = screen();
             int kbFromBottom = insetIme;
-            if (!hwKb && imeTop > 0 && imeTop < sc.bottom) {
+            int minValidTop = sc.top + sc.height() * 40 / 100;
+            if (!hwKb && imeTop >= minValidTop && imeTop < sc.bottom) {
                 kbFromBottom = Math.max(kbFromBottom, sc.bottom - imeTop);
             }
-            if (!hwKb) {
-                if (kbFromBottom > 0) lastKeyboard[slot] = kbFromBottom;
-                else if (SystemClock.uptimeMillis() < keyboardDue && input != null && input.hasFocus()) {
-                    kbFromBottom = lastKeyboard[slot];
-                }
+            int maxLift = sc.height() * 58 / 100;
+            if (kbFromBottom > maxLift) kbFromBottom = 0; // discard bogus full-screen readings
+            if (!hwKb && kbFromBottom > 0) {
+                lastKeyboard[slot] = kbFromBottom;
             }
-            int maxLift = Math.max(0, sc.height() - dp(170));
             int lift = Math.min(maxLift, Math.max(0, kbFromBottom));
             int navBottom = Math.max(0, sc.bottom - usable().bottom);
-            int targetY = lift > 0 ? lift + dp(8) : navBottom + dp(14);
+            int targetY = lift > dp(40) ? lift + dp(8) : navBottom + dp(14);
             if (root.getPaddingBottom() != 0) root.setPaddingRelative(0, 0, 0, 0);
-            if (lp.y != targetY) {
+            if (Math.abs(lp.y - targetY) >= dp(4)) {
                 lp.y = targetY;
                 try {
                     wm.updateViewLayout(root, lp);
                 } catch (Exception ignored) {
                 }
             }
-            layoutPadAnswerWindow(lift);
+            // Hide answer window cleanly while soft keyboard is up instead of shoving it sideways; restore when closed.
+            if (answerAttached && answerRoot != null && !pickingModel) {
+                int wantVis = (lift > dp(60)) ? View.GONE : (answerVisible ? View.VISIBLE : View.GONE);
+                if (answerRoot.getVisibility() != wantVis) answerRoot.setVisibility(wantVis);
+            }
             return;
         }
         int kb = insetIme;
@@ -1694,29 +1697,17 @@ final class Bubble implements ChatHub.Listener {
         }
 
         int w = Math.min(dp(420), Math.max(dp(300), u.width() * 40 / 100));
-        int availAbove = compTop - u.top - gap - dp(8);
-        if (kbLift <= dp(40) && availAbove >= dp(200)) {
-            int h = Math.min(dp(360), availAbove);
-            answerLp.width = w;
-            answerLp.height = h;
-            if (answerX >= 0 && answerY >= 0) {
-                answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX));
-                // Even if dragged, keep above composer when horizontally overlapping it
-                int maxY = (answerLp.x + w > u.right - compW - dp(14)) ? (compTop - gap - h) : (u.bottom - h);
-                answerLp.y = Math.max(u.top + dp(6), Math.min(Math.max(u.top + dp(6), maxY), answerY));
-            } else {
-                answerLp.x = Math.max(u.left, u.right - w - dp(14));
-                answerLp.y = Math.max(u.top + dp(6), compTop - gap - h);
-            }
+        int availAbove = Math.max(dp(180), compTop - u.top - gap - dp(8));
+        int h = Math.min(dp(360), availAbove);
+        answerLp.width = w;
+        answerLp.height = h;
+        if (answerX >= 0 && answerY >= 0) {
+            answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX));
+            int maxY = (answerLp.x + w > u.right - compW - dp(14)) ? (compTop - gap - h) : (u.bottom - h);
+            answerLp.y = Math.max(u.top + dp(6), Math.min(Math.max(u.top + dp(6), maxY), answerY));
         } else {
-            // Soft keyboard is up: place answer window cleanly to the LEFT of the lifted composer (zero overlap!)
-            int leftSpace = (u.right - compW - dp(14) - gap) - (u.left + dp(8));
-            int sideW = Math.min(w, Math.max(dp(240), leftSpace));
-            int sideH = Math.min(dp(340), Math.max(dp(160), compBottom - u.top - dp(10)));
-            answerLp.width = sideW;
-            answerLp.height = sideH;
-            answerLp.x = Math.max(u.left + dp(8), u.right - compW - dp(14) - gap - sideW);
-            answerLp.y = Math.max(u.top + dp(6), compBottom - sideH);
+            answerLp.x = Math.max(u.left, u.right - w - dp(14));
+            answerLp.y = Math.max(u.top + dp(6), compTop - gap - h);
         }
     }
 
@@ -1937,6 +1928,7 @@ final class Bubble implements ChatHub.Listener {
             renderPendingStrip();
         }
         if (padMode()) {
+            if (!hasHardwareKeyboard()) hideKeyboard();
             setAnswerVisible(true);
             scrollToEnd();
         } else {
