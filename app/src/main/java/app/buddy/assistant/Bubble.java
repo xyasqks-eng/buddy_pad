@@ -394,7 +394,7 @@ final class Bubble implements ChatHub.Listener {
         expandIcon = toolIcon(R.drawable.ms_open_in_full, svc.getString(R.string.bubble_open_in_app), Ui.MUTED, v -> openInApp(false));
         top.addView(expandIcon);
         closeIcon = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED, v -> {
-            if (padMode() && answerAttached && answerVisible) setAnswerVisible(false);
+            if (padMode() && answerVisible) setAnswerVisible(false);
             else collapse();
         });
         top.addView(closeIcon);
@@ -935,33 +935,13 @@ final class Bubble implements ChatHub.Listener {
         boolean hwKb = hasHardwareKeyboard();
         int slot = keyboardSlot();
         if (padMode()) {
-            // Only trust genuine bottom soft-keyboard heights (ignore bogus/floating imeTop above 40% of screen).
-            Rect sc = screen();
-            int kbFromBottom = insetIme;
-            int minValidTop = sc.top + sc.height() * 40 / 100;
-            if (!hwKb && imeTop >= minValidTop && imeTop < sc.bottom) {
-                kbFromBottom = Math.max(kbFromBottom, sc.bottom - imeTop);
-            }
-            int maxLift = sc.height() * 58 / 100;
-            if (kbFromBottom > maxLift) kbFromBottom = 0; // discard bogus full-screen readings
-            if (!hwKb && kbFromBottom > 0) {
-                lastKeyboard[slot] = kbFromBottom;
-            }
-            int lift = Math.min(maxLift, Math.max(0, kbFromBottom));
-            int navBottom = Math.max(0, sc.bottom - usable().bottom);
-            int targetY = lift > dp(40) ? lift + dp(8) : navBottom + dp(14);
+            // Let Android's SOFT_INPUT_ADJUST_RESIZE natively position the single bottom-right window right above
+            // the soft keyboard (never double-lift lp.y!). Only hide the answer card while soft keyboard is open.
             if (root.getPaddingBottom() != 0) root.setPaddingRelative(0, 0, 0, 0);
-            if (Math.abs(lp.y - targetY) >= dp(4)) {
-                lp.y = targetY;
-                try {
-                    wm.updateViewLayout(root, lp);
-                } catch (Exception ignored) {
-                }
-            }
-            // Hide answer window cleanly while soft keyboard is up instead of shoving it sideways; restore when closed.
-            if (answerAttached && answerRoot != null && !pickingModel) {
-                int wantVis = (lift > dp(60)) ? View.GONE : (answerVisible ? View.VISIBLE : View.GONE);
-                if (answerRoot.getVisibility() != wantVis) answerRoot.setVisibility(wantVis);
+            boolean kbUp = !hwKb && insetIme > dp(80);
+            if (panel != null && !pickingModel) {
+                int wantVis = kbUp ? View.GONE : (answerVisible ? View.VISIBLE : View.GONE);
+                if (panel.getVisibility() != wantVis) panel.setVisibility(wantVis);
             }
             return;
         }
@@ -994,16 +974,17 @@ final class Bubble implements ChatHub.Listener {
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
-            // Compact bottom-right composer only; answer chat lives in its own non-overlapping window (answerRoot).
-            lp.width = Math.min(dp(380), Math.max(dp(290), usable.width() * 38 / 100));
+            // Gemini-style single bottom-right overlay: transparent container, WRAP_CONTENT height,
+            // native SOFT_INPUT_ADJUST_RESIZE so it sits cleanly right above the soft keyboard without double-lifting.
+            lp.width = Math.min(dp(400), Math.max(dp(300), usable.width() * 40 / 100));
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
-            lp.x = dp(14);
-            lp.y = (screen().bottom - usable.bottom) + dp(14);
+            lp.x = dp(18);
+            lp.y = dp(14);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                     | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
         }
         // between the status bar and the navigation bar: an accessibility overlay is drawn above the navigation
@@ -1070,18 +1051,26 @@ final class Bubble implements ChatHub.Listener {
         closeIcon.setVisibility(heads ? View.GONE : View.VISIBLE);
         headButtons = null;
         if (pad) {
-            LinearLayout compWrap = new LinearLayout(svc);
-            compWrap.setOrientation(LinearLayout.VERTICAL);
-            compWrap.addView(composer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            compWrap.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            compWrap.addView(liveBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            root.addView(compWrap, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-            ensureAnswerWindow();
-            answerRoot.removeAllViews();
-            answerRoot.addView(panel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            removeAnswerWindow();
+            // Gemini-style single vertical stack anchored at bottom-right:
+            // [compact answer card (~46% screen height, hidden while typing)] + 8dp gap + [pill composer]
+            LinearLayout stack = new LinearLayout(svc);
+            stack.setOrientation(LinearLayout.VERTICAL);
+            stack.setGravity(Gravity.END);
+
+            int cardH = Math.min(dp(340), Math.max(dp(220), usable().height() * 46 / 100));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH);
+            cardLp.bottomMargin = dp(8);
+            stack.addView(panel, cardLp);
+
+            stack.addView(composer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            stack.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            stack.addView(liveBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(stack, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+            panel.setAlpha(answerTranslucent ? 0.86f : 1f);
             setAnswerVisible(answerVisible);
             updateQuotaBadge();
-            root.post(() -> layoutPadAnswerWindow(0));
             return;
         }
         removeAnswerWindow();
@@ -1733,14 +1722,19 @@ final class Bubble implements ChatHub.Listener {
 
     private void setAnswerVisible(boolean show) {
         answerVisible = show;
-        if (answerRoot != null) answerRoot.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (answerToggleBtn != null) answerToggleBtn.setText(show ? "对话 ▾" : "对话 ▴");
+        if (padMode() && panel != null) {
+            panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        } else if (answerRoot != null) {
+            answerRoot.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        if (answerToggleBtn != null) answerToggleBtn.setText(show ? "最小化 ▾" : "展开对话 ▴");
         if (show) scrollToEnd();
     }
 
     private void toggleAnswerAlpha() {
         answerTranslucent = !answerTranslucent;
-        if (answerRoot != null && !passThrough) answerRoot.setAlpha(answerTranslucent ? 0.84f : 1f);
+        if (padMode() && panel != null && !passThrough) panel.setAlpha(answerTranslucent ? 0.86f : 1f);
+        else if (answerRoot != null && !passThrough) answerRoot.setAlpha(answerTranslucent ? 0.86f : 1f);
         if (alphaBtn != null) {
             alphaBtn.setImageTintList(android.content.res.ColorStateList.valueOf(answerTranslucent ? Ui.ACCENT : Ui.MUTED));
         }
@@ -2380,11 +2374,7 @@ final class Bubble implements ChatHub.Listener {
         showingList = true;
         picking = false;
         pickingModel = true;
-        if (padMode()) {
-            ensureAnswerWindow();
-            resizeAnswerForPicker(true);
-            setAnswerVisible(true);
-        }
+        if (padMode()) setAnswerVisible(true);
         renderSessionList();
         showListMode();
         updateViewing();
