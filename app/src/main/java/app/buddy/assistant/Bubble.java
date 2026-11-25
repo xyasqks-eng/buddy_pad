@@ -959,6 +959,7 @@ final class Bubble implements ChatHub.Listener {
                 } catch (Exception ignored) {
                 }
             }
+            layoutPadAnswerWindow(lift);
             return;
         }
         int kb = insetIme;
@@ -990,8 +991,8 @@ final class Bubble implements ChatHub.Listener {
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
-            // Compact bottom-right composer only; answer chat lives in its own draggable window (answerRoot).
-            lp.width = Math.min(dp(420), Math.max(dp(300), usable.width() * 42 / 100));
+            // Compact bottom-right composer only; answer chat lives in its own non-overlapping window (answerRoot).
+            lp.width = Math.min(dp(380), Math.max(dp(290), usable.width() * 38 / 100));
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
             lp.x = dp(14);
@@ -1077,6 +1078,7 @@ final class Bubble implements ChatHub.Listener {
             answerRoot.addView(panel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             setAnswerVisible(answerVisible);
             updateQuotaBadge();
+            root.post(() -> layoutPadAnswerWindow(0));
             return;
         }
         removeAnswerWindow();
@@ -1628,9 +1630,6 @@ final class Bubble implements ChatHub.Listener {
     // ------------------------------------------------------------ Buddy Pad split window & tools
 
     private void ensureAnswerWindow() {
-        Rect u = usable();
-        int w = Math.min(dp(460), Math.max(dp(320), u.width() * 44 / 100));
-        int h = Math.min(dp(480), Math.max(dp(260), u.height() * 58 / 100));
         if (answerRoot == null) {
             answerRoot = new FrameLayout(svc) {
                 @Override
@@ -1644,21 +1643,13 @@ final class Bubble implements ChatHub.Listener {
             };
         }
         if (answerLp == null) {
-            answerLp = new WindowManager.LayoutParams(w, h,
+            answerLp = new WindowManager.LayoutParams(dp(360), dp(260),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                     PixelFormat.TRANSLUCENT);
             answerLp.gravity = Gravity.TOP | Gravity.START;
-            answerX = u.right - w - dp(14);
-            answerY = u.top + dp(12);
-            answerLp.x = Math.max(u.left, answerX);
-            answerLp.y = Math.max(u.top, answerY);
-        } else {
-            answerLp.width = w;
-            answerLp.height = h;
-            answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX >= 0 ? answerX : u.right - w - dp(14)));
-            answerLp.y = Math.max(u.top, Math.min(u.bottom - h, answerY >= 0 ? answerY : u.top + dp(12)));
         }
+        computeAnswerBounds(0);
         answerRoot.setAlpha(passThrough ? 0f : (answerTranslucent ? 0.84f : 1f));
         if (!answerAttached) {
             try {
@@ -1671,6 +1662,70 @@ final class Bubble implements ChatHub.Listener {
                 wm.updateViewLayout(answerRoot, answerLp);
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    /** Guarantee zero overlap between answerRoot and bottom-right composer (root), with or without soft keyboard. */
+    private void computeAnswerBounds(int kbLift) {
+        if (answerLp == null) return;
+        Rect sc = screen();
+        Rect u = usable();
+        int compW = lp != null && lp.width > 0 ? lp.width : Math.min(dp(380), u.width() * 38 / 100);
+        int compH = (root != null && root.getHeight() > dp(60)) ? root.getHeight() : dp(138);
+        int compBottom = sc.bottom - (lp != null ? lp.y : dp(14));
+        int compTop = compBottom - compH;
+        int gap = dp(10);
+
+        if (pickingModel) {
+            int pw = Math.min(dp(320), Math.max(dp(250), compW));
+            int availAbove = compTop - u.top - gap - dp(8);
+            int ph = Math.min(dp(320), Math.max(dp(180), availAbove));
+            answerLp.width = pw;
+            answerLp.height = ph;
+            if (availAbove >= dp(180)) {
+                answerLp.x = Math.max(u.left, u.right - pw - dp(14));
+                answerLp.y = Math.max(u.top + dp(6), compTop - gap - ph);
+            } else {
+                // Side-by-side to the left of composer when soft keyboard leaves little vertical room
+                answerLp.x = Math.max(u.left + dp(8), u.right - compW - dp(14) - gap - pw);
+                answerLp.y = Math.max(u.top + dp(6), compBottom - ph);
+            }
+            return;
+        }
+
+        int w = Math.min(dp(420), Math.max(dp(300), u.width() * 40 / 100));
+        int availAbove = compTop - u.top - gap - dp(8);
+        if (kbLift <= dp(40) && availAbove >= dp(200)) {
+            int h = Math.min(dp(360), availAbove);
+            answerLp.width = w;
+            answerLp.height = h;
+            if (answerX >= 0 && answerY >= 0) {
+                answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX));
+                // Even if dragged, keep above composer when horizontally overlapping it
+                int maxY = (answerLp.x + w > u.right - compW - dp(14)) ? (compTop - gap - h) : (u.bottom - h);
+                answerLp.y = Math.max(u.top + dp(6), Math.min(Math.max(u.top + dp(6), maxY), answerY));
+            } else {
+                answerLp.x = Math.max(u.left, u.right - w - dp(14));
+                answerLp.y = Math.max(u.top + dp(6), compTop - gap - h);
+            }
+        } else {
+            // Soft keyboard is up: place answer window cleanly to the LEFT of the lifted composer (zero overlap!)
+            int leftSpace = (u.right - compW - dp(14) - gap) - (u.left + dp(8));
+            int sideW = Math.min(w, Math.max(dp(240), leftSpace));
+            int sideH = Math.min(dp(340), Math.max(dp(160), compBottom - u.top - dp(10)));
+            answerLp.width = sideW;
+            answerLp.height = sideH;
+            answerLp.x = Math.max(u.left + dp(8), u.right - compW - dp(14) - gap - sideW);
+            answerLp.y = Math.max(u.top + dp(6), compBottom - sideH);
+        }
+    }
+
+    private void layoutPadAnswerWindow(int kbLift) {
+        if (!padMode() || !answerAttached || answerRoot == null || answerLp == null) return;
+        computeAnswerBounds(kbLift);
+        try {
+            wm.updateViewLayout(answerRoot, answerLp);
+        } catch (Exception ignored) {
         }
     }
 
@@ -2353,27 +2408,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void resizeAnswerForPicker(boolean compactPicker) {
-        if (!answerAttached || answerLp == null || answerRoot == null) return;
-        Rect u = usable();
-        if (compactPicker) {
-            int pw = Math.min(dp(320), Math.max(dp(260), u.width() * 32 / 100));
-            int ph = Math.min(dp(360), Math.max(dp(240), u.height() * 52 / 100));
-            answerLp.width = pw;
-            answerLp.height = ph;
-            answerLp.x = Math.max(u.left, u.right - pw - dp(14));
-            answerLp.y = Math.max(u.top, u.bottom - ph - dp(155));
-        } else {
-            int w = Math.min(dp(460), Math.max(dp(320), u.width() * 44 / 100));
-            int h = Math.min(dp(480), Math.max(dp(260), u.height() * 58 / 100));
-            answerLp.width = w;
-            answerLp.height = h;
-            answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX >= 0 ? answerX : u.right - w - dp(14)));
-            answerLp.y = Math.max(u.top, Math.min(u.bottom - h, answerY >= 0 ? answerY : u.top + dp(12)));
-        }
-        try {
-            wm.updateViewLayout(answerRoot, answerLp);
-        } catch (Exception ignored) {
-        }
+        layoutPadAnswerWindow(0);
     }
 
     private void renderModelPicker() {
