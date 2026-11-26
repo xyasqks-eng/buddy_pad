@@ -661,11 +661,11 @@ final class Bubble implements ChatHub.Listener {
 
         LinearLayout inputRow = new LinearLayout(svc);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        // Screenshot button: tap = drag-to-crop region (or full screen), long-press = instant full-screen capture & send
-        shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "框选截屏", Ui.MUTED);
-        shotBtn.setOnClickListener(v -> startCropScreenshot());
+        // Screenshot button: tap = full-screen capture to attachments, long-press = drag-to-crop region to attachments (never auto-sends)
+        shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "短按截全屏，长按框选", Ui.MUTED);
+        shotBtn.setOnClickListener(v -> captureScreenToComposer(false, null));
         shotBtn.setOnLongClickListener(v -> {
-            captureScreenToComposer(true, null);
+            startCropScreenshot();
             return true;
         });
         inputRow.addView(shotBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
