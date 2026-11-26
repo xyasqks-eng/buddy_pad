@@ -630,6 +630,11 @@
     <string name="chat_model_subtitle">For this chat. The conversation continues with the new model.</string>
     <!-- Section label, shown in capitals: how hard the model thinks (reasoning effort). -->
     <string name="chat_effort">Effort</string>
+    <string name="picker_select_effort">Select effort</string>
+    <string name="picker_select_model">Select model</string>
+    <string name="picker_recommended_models">Recommended models</string>
+    <string name="effort_quick_low">Toggle speed / max effort</string>
+    <string name="effort_reset">Reset effort</string>
     <!-- "Auto" is the first effort option below it; "Higher" means the higher options. -->
     <string name="chat_effort_help">Auto lets the agent decide. Higher thinks longer and uses more of your plan.</string>
     <!-- Section label, shown in capitals, above the list of models. -->

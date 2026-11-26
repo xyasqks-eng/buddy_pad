@@ -113,6 +113,8 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerAttached, answerVisible = true, answerTranslucent;
     private int answerX = -1, answerY = -1;
     private LinearLayout padBar, pendingStrip, quickRow;
+    private FrameLayout padPopupSlot, modelPopupScrim;
+    private ModelEffortCard modelPopupCard;
     private TextView quotaBadge, answerToggleBtn;
     private ImageButton alphaBtn, shotBtn;
     private final java.util.List<String> pendingAttachments = new java.util.ArrayList<>();
@@ -703,7 +705,10 @@ final class Bubble implements ChatHub.Listener {
             return false;
         });
         input.setOnFocusChangeListener((v, has) -> {
-            if (has && padMode() && pickingQuota) closePicker();
+            if (has) {
+                if (modelPopupCard != null) dismissModelPopup();
+                if (padMode() && pickingQuota) closePicker();
+            }
             refit();
             updatePaste();
         });
@@ -1092,6 +1097,8 @@ final class Bubble implements ChatHub.Listener {
     private void placePanel() {
         boolean pad = padMode();
         boolean heads = !pad && heads();
+        dismissModelPopup();
+        padPopupSlot = null;
         if (panel.getParent() != null) ((android.view.ViewGroup) panel.getParent()).removeView(panel);
         if (composer.getParent() != null) ((android.view.ViewGroup) composer.getParent()).removeView(composer);
         if (voiceBar.getParent() != null) ((android.view.ViewGroup) voiceBar.getParent()).removeView(voiceBar);
@@ -1146,6 +1153,13 @@ final class Bubble implements ChatHub.Listener {
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH);
             cardLp.bottomMargin = dp(8);
             stack.addView(panel, cardLp);
+
+            padPopupSlot = new FrameLayout(svc);
+            padPopupSlot.setVisibility(View.GONE);
+            LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            pslp.bottomMargin = dp(8);
+            stack.addView(padPopupSlot, pslp);
 
             stack.addView(composer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             stack.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1319,6 +1333,7 @@ final class Bubble implements ChatHub.Listener {
 
     void collapse() {
         if (!expanded) return;
+        dismissModelPopup();
         if (Voice.listening()) Voice.stopListening();
         expanded = false;
         showingList = false;
@@ -1685,7 +1700,8 @@ final class Bubble implements ChatHub.Listener {
 
     private void onBack() {
         root.removeCallbacks(outsideCollapse);
-        if (keyboardVisible()) hideKeyboard();
+        if (modelPopupCard != null) dismissModelPopup();
+        else if (keyboardVisible()) hideKeyboard();
         else if (changing) endChange();
         else if (showingList) closePicker();
         else collapse();
@@ -1841,6 +1857,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void setAnswerVisible(boolean show) {
+        if (modelPopupCard != null) dismissModelPopup();
         answerVisible = show;
         if (padMode() && panel != null) {
             panel.animate().cancel();
@@ -2527,6 +2544,7 @@ final class Bubble implements ChatHub.Listener {
     private boolean pickingQuota;
 
     private void showQuotaPanel() {
+        dismissModelPopup();
         hideKeyboard();
         if (pickingQuota && showingList) {
             closePicker();
@@ -2551,19 +2569,84 @@ final class Bubble implements ChatHub.Listener {
 
     private void showModelPicker() {
         hideKeyboard();
-        if (pickingModel && showingList) {
-            closePicker();
+        if (modelPopupCard != null) {
+            dismissModelPopup();
             return;
         }
-        showingList = true;
-        picking = false;
-        pickingQuota = false;
-        pickingModel = true;
-        if (padMode()) setAnswerVisible(true);
-        renderSessionList();
-        showListMode();
-        updateViewing();
+        if (sessions == null || sessions.current == null || root == null) return;
+        final Sessions.Session ses = sessions.current;
+        boolean pad = padMode();
+        Rect u = usable();
+        int hostW = root.getWidth() > 0 ? root.getWidth() : (pad ? padWindowWidth(u) : u.width());
+        int cardW = Math.min(dp(316), Math.max(dp(236), hostW - dp(20)));
+        int maxListH = Math.min(dp(340), Math.max(dp(180), u.height() * 48 / 100));
+
+        ModelEffortCard card = new ModelEffortCard(svc, hub, ses, false, pad, maxListH, new ModelEffortCard.Host() {
+            @Override
+            public void onStateChanged() {
+                updateHeader();
+            }
+
+            @Override
+            public void onDismiss() {
+                dismissModelPopup();
+            }
+        });
+        modelPopupCard = card;
+
+        if (pad && !answerVisible && padPopupSlot != null) {
+            // Answer card is collapsed: place popup in dedicated slot above composer so WRAP_CONTENT window expands cleanly
+            padPopupSlot.removeAllViews();
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    cardW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END);
+            padPopupSlot.addView(card, slp);
+            padPopupSlot.setVisibility(View.VISIBLE);
+            reanchorPadWindow();
+        } else {
+            // Overlay scrim on top of root so chat messages remain visible behind the floating card
+            FrameLayout scrim = new FrameLayout(svc);
+            scrim.setClickable(true);
+            scrim.setOnClickListener(v -> dismissModelPopup());
+
+            int compH = composer != null && composer.getHeight() > 0 ? composer.getHeight() : dp(96);
+            int[] rLoc = new int[2], cLoc = new int[2];
+            root.getLocationOnScreen(rLoc);
+            if (modelChip != null) modelChip.getLocationOnScreen(cLoc);
+            int desiredLeft = modelChip != null ? (cLoc[0] - rLoc[0]) : dp(10);
+            int startX = Math.max(dp(10), Math.min(hostW - cardW - dp(10), desiredLeft));
+
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    cardW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+            clp.leftMargin = startX;
+            clp.bottomMargin = compH + dp(pad ? 8 : 14);
+            scrim.addView(card, clp);
+
+            root.addView(scrim, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            modelPopupScrim = scrim;
+        }
         updateHeader();
+        card.setAlpha(0f);
+        card.setTranslationY(dp(10));
+        card.animate().alpha(1f).translationY(0f).setDuration(150).start();
+    }
+
+    private void dismissModelPopup() {
+        boolean had = modelPopupCard != null || modelPopupScrim != null
+                || (padPopupSlot != null && padPopupSlot.getVisibility() == View.VISIBLE);
+        if (modelPopupScrim != null && root != null) {
+            root.removeView(modelPopupScrim);
+        }
+        modelPopupScrim = null;
+        modelPopupCard = null;
+        if (padPopupSlot != null) {
+            padPopupSlot.removeAllViews();
+            padPopupSlot.setVisibility(View.GONE);
+        }
+        if (had) {
+            updateHeader();
+            reanchorPadWindow();
+        }
     }
 
     private void closePicker() {
@@ -2667,95 +2750,8 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    private void renderModelPicker() {
-        final Sessions.Session ses = sessions.current;
-        String[][] efforts = Models.efforts(ses);
-        if (efforts != null && efforts.length > 1) {
-            int curIdx = 0;
-            for (int i = 0; i < efforts.length; i++) {
-                if (efforts[i][0].equals(ses.effort)) {
-                    curIdx = i;
-                    break;
-                }
-            }
-            LinearLayout sliderBox = new LinearLayout(svc);
-            sliderBox.setOrientation(LinearLayout.VERTICAL);
-            sliderBox.setPaddingRelative(dp(6), dp(4), dp(6), dp(10));
-
-            TextView topLabel = Ui.text(svc, Models.chip(ses) + "  ›", 15, Ui.TEXT);
-            topLabel.setTypeface(Ui.sans(svc, 600));
-            topLabel.setGravity(Gravity.CENTER);
-            topLabel.setPaddingRelative(0, dp(2), 0, dp(10));
-            sliderBox.addView(topLabel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-            PillSlider slider = new PillSlider(svc);
-            slider.setup(efforts.length, curIdx, idx -> {
-                hub.setEffort(ses, efforts[idx][0]);
-                topLabel.setText(Models.chip(ses) + "  ›");
-            });
-            sliderBox.addView(slider, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
-            sessionList.addView(sliderBox, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-
-        Models.refresh(svc, () -> {
-            if (pickingModel) renderSessionList();
-        });
-        java.util.List<String[]> options = Models.options(ses.backend, true);
-        java.util.List<Object[]> found = new java.util.ArrayList<>();
-        if (options.size() > Ui.SEARCH_FROM) {
-            android.widget.EditText search = Ui.listFilter(svc, svc.getString(R.string.chat_model_search), found);
-            LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            qp.leftMargin = qp.rightMargin = dp(4);
-            qp.bottomMargin = dp(6);
-            sessionList.addView(search, qp);
-        }
-
-        // Sleek rounded dark dropdown card for models (checkmark on right, clean typography)
-        LinearLayout menuCard = new LinearLayout(svc);
-        menuCard.setOrientation(LinearLayout.VERTICAL);
-        menuCard.setBackground(rounded(0xFF22242A, 18, 0x26FFFFFF, 1));
-        menuCard.setPaddingRelative(dp(6), dp(6), dp(6), dp(6));
-
-        View heading = null;
-        for (final String[] o : options) {
-            if (o[0] == null) {
-                TextView sl = Ui.sectionLabel(svc, o[1]);
-                sl.setPaddingRelative(dp(12), dp(10), dp(12), dp(4));
-                menuCard.addView(sl);
-                heading = sl;
-                continue;
-            }
-            boolean on = o[0].equals(ses.model);
-            LinearLayout r = Ui.listRow(svc);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
-            LinearLayout t = new LinearLayout(svc);
-            t.setOrientation(LinearLayout.VERTICAL);
-            TextView nameTv = Ui.text(svc, o[1], 14, on ? android.graphics.Color.WHITE : Ui.TEXT);
-            if (on) nameTv.setTypeface(Ui.sans(svc, 600));
-            t.addView(nameTv);
-            if (o[0].isEmpty()) {
-                TextView sub = Ui.single(Ui.text(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 11, Ui.MUTED));
-                t.addView(sub);
-            }
-            r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            if (on) {
-                ImageView chk = Ui.icon(svc, R.drawable.ms_check, android.graphics.Color.WHITE, 18);
-                r.addView(chk, new LinearLayout.LayoutParams(dp(20), dp(20)));
-            }
-            r.setOnClickListener(v -> {
-                if (!o[0].equals(ses.model)) hub.setModel(ses, o[0]);
-                closePicker();
-            });
-            menuCard.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            found.add(new Object[]{r, Ui.modelKey(o), heading});
-        }
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.setMargins(dp(4), dp(2), dp(4), dp(4));
-        sessionList.addView(menuCard, mlp);
-    }
-
     private void showNewChat() {
+        dismissModelPopup();
         hideKeyboard();
         showingList = true;
         pickingModel = false;
@@ -2771,6 +2767,7 @@ final class Bubble implements ChatHub.Listener {
     // ------------------------------------------------------------ sessions
 
     private void toggleSessionList() {
+        dismissModelPopup();
         showingList = !showingList || picking || pickingModel || pickingQuota;
         picking = false;
         pickingModel = false;
@@ -2788,10 +2785,6 @@ final class Bubble implements ChatHub.Listener {
         sessionList.removeAllViews();
         if (pickingQuota) {
             renderQuotaPanel();
-            return;
-        }
-        if (pickingModel) {
-            renderModelPicker();
             return;
         }
         if (picking) {
@@ -2992,7 +2985,8 @@ final class Bubble implements ChatHub.Listener {
                 : pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
-        subtitle.setText(Models.chip(ses));
+        subtitle.setText(modelPopupCard != null && modelPopupCard.isShowingEffort()
+                ? svc.getString(R.string.picker_select_effort) : Models.chip(ses));
         modelChip.setVisibility((showingList && !padMode()) ? View.GONE : View.VISIBLE);
         updateQuotaBadge();
         renderHelpers(showingList ? null : ses);

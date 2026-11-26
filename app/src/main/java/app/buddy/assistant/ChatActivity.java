@@ -76,6 +76,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private BackgroundPanel backgroundPanel;
     private Button recheck;
     private boolean resumed;
+    private FrameLayout outerFrame;
+    private View modelChipView;
+    private FrameLayout modelOverlay;
+    private ModelEffortCard modelCard;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -334,6 +338,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // agent · model · effort: tap to change (it shortens its text when the bar has little room)
         LinearLayout chip = chip(this, "");
         chipText = (TextView) chip.getChildAt(0);
+        modelChipView = chip;
         chip.setOnClickListener(v -> chooseModel());
         FrameLayout chipBox = new FrameLayout(this);
         chipBox.addView(chip, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -456,7 +461,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         frame.setBackgroundColor(BG);
         frame.setFitsSystemWindows(true);
         frame.addView(root);
+        outerFrame = frame;
         setContentView(frame);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                        if (modelOverlay != null) dismissModelPopup();
+                        else finish();
+                    });
+        }
 
         // from Search: the message that has the words, shown and marked for a moment
         int find = state == null ? getIntent().getIntExtra("find", -1) : -1;
@@ -842,110 +855,88 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         d[0].show();
     }
 
-    /** Pick this chat's model; the conversation continues with the new one. */
+    /** Floating two-stage reasoning effort & model switcher card anchored right above the composer chip. */
     private void chooseModel() {
-        final Dialog[] d = new Dialog[1];
-        Models.refresh(this, () -> { // a service's list changed meanwhile (a model just pulled in Ollama): show it
-            if (d[0] == null || !d[0].isShowing() || isFinishing()) return;
-            d[0].dismiss();
-            chooseModel();
-        });
-        LinearLayout c = column(this);
-        TextView h = title(this, getString(R.string.chat_model_title, ses.brainName()), 18);
-        c.addView(h);
-        TextView sub = text(this, getString(R.string.chat_model_subtitle), 13, MUTED);
-        sub.setPaddingRelative(0, dp(this, 2), 0, dp(this, 10));
-        c.addView(sub);
-        int ctx = Models.contextPercent(ses);
-        if (ctx >= 0) { // how full the conversation is; Claude Code can also compact it on request
-            c.addView(sectionLabel(this, getString(R.string.chat_context)));
-            TextView cu = text(this, getString(R.string.chat_context_used, Models.tokens(ses.ctxUsed),
-                    Models.tokens(ses.ctxWindow), ctx), 14, TEXT);
-            cu.setPaddingRelative(0, dp(this, 2), 0, 0);
-            c.addView(cu);
-            TextView ch = text(this, getString(R.string.chat_context_help, ses.brainName()), 13, MUTED);
-            ch.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
-            c.addView(ch);
-            if ("claude".equals(ses.backend) && !ses.running) {
-                Button compact = button(this, getString(R.string.chat_context_compact), false);
-                compact.setOnClickListener(v -> {
-                    d[0].dismiss();
-                    String err = hub.send(ses, "/compact");
-                    if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
-                });
-                c.addView(compact, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 44)));
+        if (modelOverlay != null) {
+            dismissModelPopup();
+            return;
+        }
+        if (outerFrame == null || pill == null) return;
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (imm != null && input != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> dismissModelPopup());
+
+        int availW = outerFrame.getWidth() > 0 ? outerFrame.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int availH = outerFrame.getHeight() > 0 ? outerFrame.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        int cardW = Math.min(dp(this, 316), Math.max(dp(this, 240), availW - dp(this, 24)));
+        int maxListH = Math.min(dp(this, 380), Math.max(dp(this, 200), availH * 55 / 100));
+
+        ModelEffortCard card = new ModelEffortCard(this, hub, ses, true, false, maxListH, new ModelEffortCard.Host() {
+            @Override
+            public void onStateChanged() {
+                paintModelChipText();
             }
-            c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 12)));
-        }
-        String[][] efforts = Models.efforts(ses);
-        if (efforts != null) {
-            c.addView(sectionLabel(this, getString(R.string.chat_effort)));
-            TextView es = text(this, getString(R.string.chat_effort_help), 13, MUTED);
-            es.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
-            c.addView(es);
-            c.addView(segmented(this, efforts, ses.effort, false, v -> {
-                d[0].dismiss();
-                hub.setEffort(ses, v);
-            }), full());
-            TextView ml = sectionLabel(this, getString(R.string.chat_model));
-            ml.setPaddingRelative(0, dp(this, 16), 0, dp(this, 4));
-            c.addView(ml);
-        }
-        boolean known = false;
-        java.util.List<String[]> options = Models.options(ses.backend, true);
-        java.util.List<Object[]> found = new java.util.ArrayList<>();
-        if (options.size() > SEARCH_FROM) c.addView(listFilter(this, getString(R.string.chat_model_search), found), full());
-        View heading = null;
-        for (final String[] o : options) {
-            if (o[0] == null) { // a service's models
-                TextView sl = sectionLabel(this, o[1]);
-                sl.setPaddingRelative(0, dp(this, 14), 0, dp(this, 2));
-                c.addView(sl);
-                heading = sl;
-                continue;
+
+            @Override
+            public void onDismiss() {
+                dismissModelPopup();
             }
-            boolean on = o[0].equals(ses.model);
-            known |= on;
-            LinearLayout r = row(this);
-            r.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 10));
-            r.setBackgroundResource(ripple(this, false));
-            r.addView(radio(on));
-            LinearLayout t = column(this);
-            t.setPaddingRelative(dp(this, 14), 0, 0, 0);
-            t.addView(title(this, o[1], 15));
-            t.addView(single(monoText(this, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, MUTED)));
-            r.addView(t, weight1());
-            r.setOnClickListener(v -> {
-                d[0].dismiss();
-                if (!o[0].equals(ses.model)) hub.setModel(ses, o[0]);
-            });
-            c.addView(r, full());
-            found.add(new Object[]{r, modelKey(o), heading});
-        }
-        LinearLayout other = row(this);
-        other.setPaddingRelative(0, dp(this, 10), 0, 0);
-        final EditText et = new EditText(this);
-        et.setHint(getString(R.string.chat_model_other_hint, Models.example(ses.backend)));
-        et.setHintTextColor(MUTED);
-        et.setTextColor(TEXT);
-        et.setTextSize(14);
-        et.setTypeface(mono(this, 400));
-        et.setSingleLine(true);
-        if (!known) et.setText(ses.model);
-        et.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
-        et.setBackground(outlined(this, BG, 12, OUTLINE, 1));
-        other.addView(et, weight1());
-        Button use = button(this, getString(R.string.chat_model_use), true);
-        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 44));
-        up.setMarginStart(dp(this, 8));
-        other.addView(use, up);
-        use.setOnClickListener(v -> {
-            d[0].dismiss();
-            hub.setModel(ses, et.getText().toString().trim());
         });
-        c.addView(other, full());
-        d[0] = bottomSheet(this, c);
-        d[0].show();
+        modelCard = card;
+
+        int[] fLoc = new int[2], pLoc = new int[2], cLoc = new int[2];
+        outerFrame.getLocationOnScreen(fLoc);
+        pill.getLocationOnScreen(pLoc);
+        if (modelChipView != null) modelChipView.getLocationOnScreen(cLoc);
+        int bottomGap = Math.max(dp(this, 72), (fLoc[1] + availH) - pLoc[1] + dp(this, 8));
+        int desiredLeft = modelChipView != null ? (cLoc[0] - fLoc[0]) : dp(this, 12);
+        int startX = Math.max(dp(this, 12), Math.min(availW - cardW - dp(this, 12), desiredLeft));
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                cardW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        clp.leftMargin = startX;
+        clp.bottomMargin = bottomGap;
+        scrim.addView(card, clp);
+
+        outerFrame.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        modelOverlay = scrim;
+        paintModelChipText();
+
+        card.setAlpha(0f);
+        card.setTranslationY(dp(this, 10));
+        card.animate().alpha(1f).translationY(0f).setDuration(150).start();
+    }
+
+    private void dismissModelPopup() {
+        if (modelOverlay != null && outerFrame != null) {
+            outerFrame.removeView(modelOverlay);
+        }
+        modelOverlay = null;
+        modelCard = null;
+        paintModelChipText();
+    }
+
+    private void paintModelChipText() {
+        if (chipText == null) return;
+        if (modelCard != null && modelCard.isShowingEffort()) {
+            chipText.setText(getString(R.string.picker_select_effort));
+        } else {
+            chipText.setText(Models.chip(ses));
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (modelOverlay != null) {
+            dismissModelPopup();
+            return;
+        }
+        super.onBackPressed();
     }
 
     // ------------------------------------------------------ helpers
@@ -2666,7 +2657,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
         speaker.setImageTintList(ColorStateList.valueOf(speak ? ACCENT : MUTED));
         title.setText(ses.label());
-        chipText.setText(Models.chip(ses));
+        paintModelChipText();
         if (agentChip != null) { // only where there is a choice: another signed-in agent, and not a sub-agent's chat
             ((TextView) agentChip.getChildAt(0)).setText(ses.brainName());
             agentChip.setVisibility(ses.parent.isEmpty() && agents().size() > 1 ? View.VISIBLE : View.GONE);

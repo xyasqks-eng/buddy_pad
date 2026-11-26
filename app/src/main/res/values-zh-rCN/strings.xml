@@ -564,7 +564,12 @@
     <string name="chat_model_title">%1$s 模型</string>
     <string name="chat_model_subtitle">仅对此对话生效。对话将使用新模型继续。</string>
     <!-- Section label, shown in capitals: how hard the model thinks (reasoning effort). -->
-    <string name="chat_effort">思考强度</string>
+    <string name="chat_effort">推理强度</string>
+    <string name="picker_select_effort">选择推理强度</string>
+    <string name="picker_select_model">选择模型</string>
+    <string name="picker_recommended_models">推荐模型集</string>
+    <string name="effort_quick_low">快速切换推理强度</string>
+    <string name="effort_reset">重置推理强度</string>
     <!-- "Auto" is the first effort option below it; "Higher" means the higher options. -->
     <string name="chat_effort_help">“自动”由智能体自行决定。强度越高，思考越久，消耗的套餐额度也越多。</string>
     <!-- Section label, shown in capitals, above the list of models. -->
