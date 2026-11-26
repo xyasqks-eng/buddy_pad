@@ -99,6 +99,8 @@ final class Bubble implements ChatHub.Listener {
     private EditText input;
 
     private boolean expanded, running, passThrough, showingList;
+    /** When a key last reached the panel (uptimeMillis): taps outside right after typing don't fold it. */
+    private long lastKeyAt;
     private int imeTop;
     // Buddy Pad split-window overlay: separate draggable answer window + compact bottom-right composer
     private FrameLayout answerRoot;
@@ -158,6 +160,12 @@ final class Bubble implements ChatHub.Listener {
         root = new FrameLayout(svc) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent e) {
+                lastKeyAt = SystemClock.uptimeMillis();
+                // external keyboard: Backspace on an empty field must never fall through to Back (it closed the panel)
+                if (expanded && e.getKeyCode() == KeyEvent.KEYCODE_DEL && input != null && input.hasFocus()
+                        && input.length() == 0) {
+                    return true;
+                }
                 if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
                     if (e.getAction() == KeyEvent.ACTION_UP) onBack();
                     return true;
@@ -169,7 +177,8 @@ final class Bubble implements ChatHub.Listener {
         buildPanel();
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null && !padMode()) {
+            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null
+                    && !(padMode() && (keyboardVisible() || SystemClock.uptimeMillis() - lastKeyAt < 1500))) {
                 // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
                 root.removeCallbacks(outsideCollapse);
                 root.postDelayed(outsideCollapse, 350);
@@ -690,6 +699,9 @@ final class Bubble implements ChatHub.Listener {
         input.setBackground(null);
         // Bluetooth keyboard shortcut: Enter sends, Shift+Enter inserts newline
         input.setOnKeyListener((v, keyCode, event) -> {
+            lastKeyAt = SystemClock.uptimeMillis();
+            // Backspace (held or released) on an empty field: swallow it so it never becomes Back
+            if (keyCode == KeyEvent.KEYCODE_DEL && input.length() == 0) return true;
             if (keyCode == KeyEvent.KEYCODE_ENTER && !event.isShiftPressed() && !event.isCtrlPressed()) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) send();
                 return true;
@@ -942,8 +954,20 @@ final class Bubble implements ChatHub.Listener {
 
     private boolean hasHardwareKeyboard() {
         android.content.res.Configuration cfg = svc.getResources().getConfiguration();
-        return cfg.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS
-                && cfg.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO;
+        if (cfg.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS
+                && cfg.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO) return true;
+        // Bluetooth / Pad keyboards that HyperOS doesn't report in the configuration
+        try {
+            for (int id : android.view.InputDevice.getDeviceIds()) {
+                android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+                if (d == null || d.isVirtual()) continue;
+                if (d.getKeyboardType() != android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) continue;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !d.isExternal()) continue;
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     private void fitKeyboard() {
@@ -1000,6 +1024,7 @@ final class Bubble implements ChatHub.Listener {
             lp.x = dp(18);
             lp.y = dp(14);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                     | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(0);
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
