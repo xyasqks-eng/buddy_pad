@@ -256,6 +256,9 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
                 if (!r.isEmpty()) top = r.top;
             } else if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
                     && (app == null || w.getLayer() > app.getLayer())) {
+                android.view.accessibility.AccessibilityNodeInfo wr = w.getRoot();
+                CharSequence wp = wr == null ? null : wr.getPackageName();
+                if (wp != null && (wp.toString().equals(getPackageName()) || isImePackage(wp.toString()))) continue;
                 app = w;
             }
         }
@@ -264,8 +267,8 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
         CharSequence pkg = root == null ? null : root.getPackageName();
-        // Buddy's own windows don't count (the text cursor's handle over the bubble is one)
-        if (pkg == null || pkg.toString().equals(getPackageName())) return;
+        // Buddy's own windows and floating IME candidate bars don't count as switching apps
+        if (pkg == null || pkg.toString().equals(getPackageName()) || isImePackage(pkg.toString())) return;
         String front = pkg.toString();
         // Recents may belong to another launcher than Home (e.g. the phone's own while Nova handles Home)
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
@@ -303,6 +306,27 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     private String frontApp;
 
     private java.util.Set<String> launchers;
+    private java.util.Set<String> imePackages;
+
+    private boolean isImePackage(String pkg) {
+        if (pkg == null) return false;
+        if (imePackages == null) {
+            imePackages = new java.util.HashSet<>();
+            try {
+                android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if (imm != null) {
+                    for (android.view.inputmethod.InputMethodInfo info : imm.getInputMethodList()) {
+                        if (info.getPackageName() != null) imePackages.add(info.getPackageName());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (imePackages.contains(pkg)) return true;
+        String low = pkg.toLowerCase(java.util.Locale.ROOT);
+        return low.contains("inputmethod") || low.contains(".ime") || low.contains("keyboard")
+                || low.contains("gboard") || low.contains("sogou") || low.contains("baidu.input") || low.contains("iflytek");
+    }
 
     /**
      * Every installed home app. Recents is often shown by the phone's built-in launcher even when

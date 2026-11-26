@@ -99,8 +99,13 @@ final class Bubble implements ChatHub.Listener {
     private EditText input;
 
     private boolean expanded, running, passThrough, showingList;
-    /** When a key last reached the panel (uptimeMillis): taps outside right after typing don't fold it. */
-    private long lastKeyAt;
+    /** Input activity (keys or IME text edits) vs outside touch timestamps so IME taps never fold the panel. */
+    private long lastInputAt, outsideTouchAt;
+
+    private void noteInputActivity() {
+        lastInputAt = SystemClock.uptimeMillis();
+        if (root != null) root.removeCallbacks(outsideCollapse);
+    }
     private int imeTop;
     // Buddy Pad split-window overlay: separate draggable answer window + compact bottom-right composer
     private FrameLayout answerRoot;
@@ -159,10 +164,10 @@ final class Bubble implements ChatHub.Listener {
         root = new FrameLayout(svc) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent e) {
-                lastKeyAt = SystemClock.uptimeMillis();
+                noteInputActivity();
                 // external keyboard: Backspace on an empty field must never fall through to Back (it closed the panel)
-                if (expanded && e.getKeyCode() == KeyEvent.KEYCODE_DEL && input != null && input.hasFocus()
-                        && input.length() == 0) {
+                if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_DEL || e.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL)
+                        && input != null && input.hasFocus() && input.length() == 0) {
                     return true;
                 }
                 if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
@@ -177,7 +182,8 @@ final class Bubble implements ChatHub.Listener {
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
-                // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
+                // An edge swipe for Back or an IME candidate tap also lands outside the panel; wait briefly so Back/IME can cancel this.
+                outsideTouchAt = SystemClock.uptimeMillis();
                 root.removeCallbacks(outsideCollapse);
                 root.postDelayed(outsideCollapse, 350);
             }
@@ -623,6 +629,8 @@ final class Bubble implements ChatHub.Listener {
         answerToggleBtn.setOnClickListener(v -> setAnswerVisible(!answerVisible));
         padBar.addView(answerToggleBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         ImageButton padClose = Ui.iconButton(svc, R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED);
+        padClose.setFocusable(false);
+        padClose.setFocusableInTouchMode(false);
         padClose.setOnClickListener(v -> collapse());
         LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(dp(24), dp(24));
         pclp.setMarginStart(dp(2));
@@ -650,6 +658,7 @@ final class Bubble implements ChatHub.Listener {
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         // Screenshot button: tap = full-screen capture to attachments, long-press = drag-to-crop region to attachments (never auto-sends)
         shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "短按截全屏，长按框选", Ui.MUTED);
+        shotBtn.setFocusable(false);
         shotBtn.setOnClickListener(v -> captureScreenToComposer(false, null));
         shotBtn.setOnLongClickListener(v -> {
             startCropScreenshot();
@@ -658,6 +667,7 @@ final class Bubble implements ChatHub.Listener {
         inputRow.addView(shotBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
         // Overlay file/image picker without leaving current app
         android.widget.ImageButton attach = Ui.iconButton(svc, R.drawable.ms_attach_file, svc.getString(R.string.bubble_attach), Ui.MUTED);
+        attach.setFocusable(false);
         attach.setOnClickListener(v -> pickAttachmentsInOverlay());
         inputRow.addView(attach, new LinearLayout.LayoutParams(dp(34), dp(34)));
         FrameLayout chipBox = new FrameLayout(svc);
@@ -683,9 +693,9 @@ final class Bubble implements ChatHub.Listener {
         input.setBackground(null);
         // Bluetooth keyboard shortcut: Enter sends, Shift+Enter inserts newline
         input.setOnKeyListener((v, keyCode, event) -> {
-            lastKeyAt = SystemClock.uptimeMillis();
+            noteInputActivity();
             // Backspace (held or released) on an empty field: swallow it so it never becomes Back
-            if (keyCode == KeyEvent.KEYCODE_DEL && input.length() == 0) return true;
+            if ((keyCode == KeyEvent.KEYCODE_DEL || keyCode == KeyEvent.KEYCODE_FORWARD_DEL) && input.length() == 0) return true;
             if (keyCode == KeyEvent.KEYCODE_ENTER && !event.isShiftPressed() && !event.isCtrlPressed()) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) send();
                 return true;
@@ -716,6 +726,7 @@ final class Bubble implements ChatHub.Listener {
         live.setVisibility(View.GONE);
         inputRow.addView(live, new LinearLayout.LayoutParams(dp(34), dp(34)));
         mic = new ImageButton(svc);
+        mic.setFocusable(false);
         mic.setImageResource(R.drawable.ms_mic);
         mic.setContentDescription(svc.getString(R.string.bubble_talk));
         mic.setScaleType(ImageView.ScaleType.CENTER);
@@ -724,6 +735,7 @@ final class Bubble implements ChatHub.Listener {
         mic.setBackground(null); // idle look; micIdle() needs the current chat, which isn't loaded yet
         mic.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
         final ImageButton send = new ImageButton(svc);
+        send.setFocusable(false);
         send.setImageResource(R.drawable.ms_arrow_upward);
         send.setContentDescription(svc.getString(R.string.bubble_send));
         send.setScaleType(ImageView.ScaleType.CENTER);
@@ -741,14 +753,17 @@ final class Bubble implements ChatHub.Listener {
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence x, int a, int b, int c) {
+                noteInputActivity();
             }
 
             @Override
             public void onTextChanged(CharSequence x, int a, int b, int c) {
+                noteInputActivity();
             }
 
             @Override
             public void afterTextChanged(android.text.Editable e) {
+                noteInputActivity();
                 paintSend.run();
             }
         });
@@ -1328,7 +1343,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Recents or Home opened (the launcher came to the front): fold the panel back into the bubble. */
     void onLauncherShown() {
-        if (expanded && pendingConfirm == null) collapse();
+        if (expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
     }
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
@@ -1603,7 +1618,7 @@ final class Bubble implements ChatHub.Listener {
      * waiting (the bubble's label says so). Only Deny denies.
      */
     private final Runnable outsideCollapse = () -> {
-        if (expanded && pendingConfirm == null) collapse();
+        if (expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
     };
     private OnBackInvokedCallback backCallback;
     private OnBackInvokedDispatcher backDispatcher;
@@ -4640,6 +4655,8 @@ final class Bubble implements ChatHub.Listener {
     /** A small header icon (20dp glyph in a 36dp target), in the app's muted style. */
     private android.widget.ImageButton toolIcon(int icon, String description, int tint, View.OnClickListener l) {
         android.widget.ImageButton b = Ui.iconButton(svc, icon, description, tint);
+        b.setFocusable(false);
+        b.setFocusableInTouchMode(false);
         b.setScaleType(ImageView.ScaleType.FIT_CENTER);
         b.setPaddingRelative(dp(8), dp(8), dp(8), dp(8));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
