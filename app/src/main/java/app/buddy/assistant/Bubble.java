@@ -703,10 +703,6 @@ final class Bubble implements ChatHub.Listener {
             return false;
         });
         input.setOnFocusChangeListener((v, has) -> {
-            if (has && padMode() && !hasHardwareKeyboard() && panel != null && !pickingModel) {
-                // Immediately hide the answer card BEFORE soft keyboard animates up so input is never squished!
-                panel.setVisibility(View.GONE);
-            }
             refit();
             updatePaste();
         });
@@ -999,19 +995,15 @@ final class Bubble implements ChatHub.Listener {
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
-            // Gemini-style single bottom-right frosted glass overlay with native SOFT_INPUT_ADJUST_RESIZE.
+            // Gemini-style single bottom-right translucent glass overlay (NO FLAG_BLUR_BEHIND so screen behind stays crisp!).
             lp.width = Math.min(dp(400), Math.max(dp(300), usable.width() * 40 / 100));
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
             lp.x = dp(18);
             lp.y = dp(14);
-            int blurFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && wm.isCrossWindowBlurEnabled() && !passThrough)
-                    ? WindowManager.LayoutParams.FLAG_BLUR_BEHIND : 0;
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                    | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0)
-                    | blurFlag;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(dp(22));
+                    | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
         }
@@ -1086,13 +1078,12 @@ final class Bubble implements ChatHub.Listener {
             stack.setOrientation(LinearLayout.VERTICAL);
             stack.setGravity(Gravity.END);
 
-            int cardH = Math.min(dp(340), Math.max(dp(200), usable().height() * 44 / 100));
-            // Frosted glass styling for both answer card and composer
-            panel.setBackground(rounded(0xD612151E, 22, 0x38FFFFFF, 1));
-            composer.setBackground(rounded(0xDD141824, 24, 0x40FFFFFF, 1));
+            int cardH = Math.min(dp(320), Math.max(dp(200), usable().height() * 42 / 100));
+            // Translucent dark glass cards with crisp hairline border (no full-screen blur)
+            panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
+            composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
             composer.setMinimumHeight(dp(92));
-            // Weight=1 on panel ensures Android always compresses the answer card first, never the composer!
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH, 1f);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH);
             cardLp.bottomMargin = dp(8);
             stack.addView(panel, cardLp);
 
