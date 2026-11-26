@@ -79,7 +79,7 @@ final class PillSlider extends View {
         c.drawRoundRect(fillRect, fillR, fillR, fillPaint);
 
         // Step dots
-        float dotR = Ui.dp(getContext(), 3.2f);
+        float dotR = Ui.dp(getContext(), 3);
         for (int i = 0; i < steps; i++) {
             float dx = leftCenter + span * ((float) i / (steps - 1));
             if (Math.abs(dx - thumbX) < thumbR * 0.9f) continue;
