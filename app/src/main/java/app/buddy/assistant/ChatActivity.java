@@ -3,6 +3,7 @@ package app.buddy.assistant;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.text.Editable;
@@ -79,6 +80,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private Button recheck;
     private boolean resumed;
     private FrameLayout outerFrame;
+    private LinearLayout chatRoot;
+    private FrameLayout sidebarHost;
+    private FrameLayout drawerScrim;
+    private FrameLayout drawerBox;
+    private View sidebarDivider;
+    private ChatSidebar sidebar;
+    private ImageButton topNewChatBtn;
+    private boolean wideMode;
+    private boolean sidebarOpen;
     private View modelChipView;
     private FrameLayout modelOverlay;
     private ModelEffortCard modelCard;
@@ -94,18 +104,34 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             return;
         }
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
-        maxBubble = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
+        wideMode = getResources().getConfiguration().screenWidthDp >= 640;
+        sidebarOpen = wideMode;
+        int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, 276) : 0);
+        maxBubble = (int) (Math.max(dp(this, 260), chatW) * 0.82f);
 
         LinearLayout root = column(this);
         root.setBackgroundColor(BG);
+        chatRoot = root;
 
         // app bar
         LinearLayout top = row(this);
-        top.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
-        ImageButton back = iconButton(this, R.drawable.ms_arrow_back, getString(R.string.chat_back));
-        back.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
-        back.setOnClickListener(v -> finish());
-        top.addView(back);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPaddingRelative(dp(this, 10), dp(this, 6), dp(this, 6), dp(this, 6));
+        ImageButton menuBtn = new ImageButton(this);
+        menuBtn.setImageResource(R.drawable.ms_sidebar_menu);
+        menuBtn.setImageTintList(ColorStateList.valueOf(TEXT));
+        menuBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        menuBtn.setPaddingRelative(dp(this, 9), dp(this, 9), dp(this, 9), dp(this, 9));
+        android.graphics.drawable.GradientDrawable menuBg = new android.graphics.drawable.GradientDrawable();
+        menuBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        menuBg.setColor(CARD);
+        menuBg.setStroke(dp(this, 1), OUTLINE);
+        menuBtn.setBackground(menuBg);
+        menuBtn.setContentDescription(getString(R.string.sidebar_toggle));
+        menuBtn.setOnClickListener(v -> toggleSidebar());
+        LinearLayout.LayoutParams mbp = new LinearLayout.LayoutParams(dp(this, 38), dp(this, 38));
+        mbp.setMarginEnd(dp(this, 8));
+        top.addView(menuBtn, mbp);
         LinearLayout titles = column(this);
         titles.setPaddingRelative(dp(this, 4), 0, dp(this, 4), 0);
         title = single(title(this, ses.label(), 16));
@@ -170,6 +196,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             refresh();
         });
         top.addView(speaker);
+        topNewChatBtn = iconButton(this, R.drawable.ms_edit, getString(R.string.sidebar_new_chat), MUTED);
+        topNewChatBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 42), dp(this, 42)));
+        topNewChatBtn.setOnClickListener(v -> quickNewChat());
+        topNewChatBtn.setOnLongClickListener(v -> {
+            newChatSheet();
+            return true;
+        });
+        top.addView(topNewChatBtn);
         root.addView(top, full());
         root.addView(divider(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 1)));
         // how this chat asks before the agent's actions, always in sight; only the user changes it (not for a
@@ -333,7 +367,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout bar = row(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
-        ImageButton attach = iconButton(this, R.drawable.ms_attach_file, getString(R.string.chat_attach_description), MUTED);
+        ImageButton attach = iconButton(this, R.drawable.ms_add, getString(R.string.chat_attach_description), MUTED);
         attach.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
         attach.setOnClickListener(v -> attachSheet());
         bar.addView(attach);
@@ -476,17 +510,98 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lbp.topMargin = dp(this, 4);
         root.addView(liveBar, lbp);
 
-        // the outer frame takes the system-bar insets
+        // the outer frame takes the system-bar insets and hosts the split sidebar (tablet) or slide-out drawer (phone)
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(BG);
         frame.setFitsSystemWindows(true);
-        frame.addView(root);
+
+        sidebar = new ChatSidebar(this, hub, new ChatSidebar.Callbacks() {
+            @Override
+            public void onSelectChat(Sessions.Session s) {
+                switchToSession(s);
+            }
+
+            @Override
+            public void onLongPressChat(Sessions.Session s) {
+                sidebarChatMenu(s);
+            }
+
+            @Override
+            public void onQuickNewChat() {
+                quickNewChat();
+            }
+
+            @Override
+            public void onPickAgentNewChat() {
+                newChatSheet();
+            }
+
+            @Override
+            public void onSearch() {
+                if (!wideMode) closeDrawer();
+                startActivity(new Intent(ChatActivity.this, SearchActivity.class));
+            }
+
+            @Override
+            public void onFiles() {
+                if (!wideMode) closeDrawer();
+                startActivity(new Intent(ChatActivity.this, FilesActivity.class));
+            }
+
+            @Override
+            public void onSchedules() {
+                if (!wideMode) closeDrawer();
+                startActivity(new Intent(ChatActivity.this, SchedulesActivity.class));
+            }
+
+            @Override
+            public void onRules() {
+                if (!wideMode) closeDrawer();
+                startActivity(new Intent(ChatActivity.this, RulesActivity.class));
+            }
+
+            @Override
+            public void onSettings() {
+                if (!wideMode) closeDrawer();
+                startActivity(new Intent(ChatActivity.this, SetupActivity.class));
+            }
+        });
+
+        LinearLayout split = new LinearLayout(this);
+        split.setOrientation(LinearLayout.HORIZONTAL);
+
+        sidebarHost = new FrameLayout(this);
+        split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, 276), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        sidebarDivider = new View(this);
+        sidebarDivider.setBackgroundColor(LINE);
+        split.addView(sidebarDivider, new LinearLayout.LayoutParams(dp(this, 1), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        split.addView(root, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        frame.addView(split, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Drawer overlay for narrow/portrait screens
+        drawerScrim = new FrameLayout(this);
+        drawerScrim.setBackgroundColor(0x75000000);
+        drawerScrim.setVisibility(View.GONE);
+        drawerScrim.setClickable(true);
+        drawerScrim.setOnClickListener(v -> closeDrawer());
+        drawerBox = new FrameLayout(this);
+        drawerScrim.addView(drawerBox, new FrameLayout.LayoutParams(
+                dp(this, 286), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+        frame.addView(drawerScrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         outerFrame = frame;
+        applySidebarLayout();
+        sidebar.setActiveChat(ses.id);
         setContentView(frame);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
                         if (modelOverlay != null) dismissModelPopup();
+                        else if (!wideMode && sidebarOpen) closeDrawer();
                         else finish();
                     });
         }
@@ -648,6 +763,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             liveHint.postDelayed(() -> liveHint.setVisibility(View.GONE), 10_000);
         }
         if (lastMsg() != lastShown) showAll(); // messages came in while this screen was hidden
+        if (sidebar != null) sidebar.setActiveChat(ses.id);
         refresh();
         paintSending();
         if (!pendingLinux.isEmpty()) renderTray(); // (chips kept from before the chat was left)
@@ -779,10 +895,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     public void onChatsChanged() {
         if (hub.sessions.find(ses.id) == null) {
-            finish();
+            Sessions.Session next = null;
+            for (Sessions.Session s : hub.sessions.all) {
+                if (s.parent.isEmpty() && !s.archived) {
+                    next = s;
+                    break;
+                }
+            }
+            if (next != null) {
+                switchToSession(next);
+            } else {
+                switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
+            }
             return;
         }
         refresh();
+        if (sidebar != null) sidebar.render();
     }
 
     @Override
@@ -798,6 +926,233 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             // only when the user is at the end: reading earlier messages, a running chat pulled them down (issue #73)
             if (follow) scrollToEnd();
         }
+        if (sidebar != null) sidebar.render();
+    }
+
+    // ------------------------------------------------------ collapsible sidebar & instant switching
+
+    private void applySidebarLayout() {
+        if (sidebar == null || sidebarHost == null || drawerBox == null) return;
+        if (sidebar.getParent() != null) ((ViewGroup) sidebar.getParent()).removeView(sidebar);
+        if (wideMode) {
+            drawerScrim.setVisibility(View.GONE);
+            sidebarHost.addView(sidebar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            sidebarHost.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
+            sidebarDivider.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
+        } else {
+            sidebarHost.setVisibility(View.GONE);
+            sidebarDivider.setVisibility(View.GONE);
+            drawerBox.addView(sidebar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            drawerScrim.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
+        }
+        if (topNewChatBtn != null) {
+            topNewChatBtn.setVisibility((wideMode && sidebarOpen) ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void toggleSidebar() {
+        dismissModelPopup();
+        sidebarOpen = !sidebarOpen;
+        if (sidebar != null && sidebarOpen) sidebar.render();
+        applySidebarLayout();
+        if (!wideMode && sidebarOpen) {
+            drawerBox.setTranslationX(-dp(this, 286));
+            drawerBox.animate().translationX(0f).setDuration(180).start();
+        }
+    }
+
+    private void closeDrawer() {
+        if (!sidebarOpen) return;
+        sidebarOpen = false;
+        applySidebarLayout();
+    }
+
+    private void switchToSession(Sessions.Session next) {
+        if (next == null) return;
+        dismissModelPopup();
+        if (!wideMode) closeDrawer();
+        if (next == ses) return;
+
+        if (Voice.listening()) Voice.stopListening();
+        if (ses != null) {
+            hub.setViewing(ses, false);
+            hub.setOnScreen(ses, false);
+        }
+        if (browser != null) browser.setShown(false);
+        if (backgroundPanel != null) backgroundPanel.setShown(false);
+
+        ses = next;
+        getIntent().putExtra("id", ses.id);
+        pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
+        pending.clear();
+        setQuote(null);
+        shownBack = Sessions.PAGE;
+        lastShown = null;
+        found = null;
+        foundView = null;
+        if (input != null) input.setText("");
+
+        // Rebind per-session browser & background panels in place
+        if (chatRoot != null && browser != null) {
+            int bi = chatRoot.indexOfChild(browser);
+            if (bi >= 0) {
+                ViewGroup.LayoutParams blp = browser.getLayoutParams();
+                chatRoot.removeViewAt(bi);
+                browser = new BrowserPanel(this, ses.id, false);
+                browser.setVisibility(View.GONE);
+                chatRoot.addView(browser, bi, blp);
+            }
+        }
+        if (chatRoot != null && backgroundPanel != null) {
+            int gi = chatRoot.indexOfChild(backgroundPanel);
+            if (gi >= 0) {
+                ViewGroup.LayoutParams glp = backgroundPanel.getLayoutParams();
+                chatRoot.removeViewAt(gi);
+                backgroundPanel = new BackgroundPanel(this, ses);
+                chatRoot.addView(backgroundPanel, gi, glp);
+            }
+        }
+
+        hub.select(ses);
+        hub.setViewing(ses, true);
+        hub.setOnScreen(ses, hasWindowFocus());
+        if (live != null) live.setVisibility(CodexLive.available(this, ses) ? View.VISIBLE : View.GONE);
+        if (sidebar != null) sidebar.setActiveChat(ses.id);
+        renderTray();
+        showAll();
+        refresh();
+        paintSending();
+        scrollToEnd();
+    }
+
+    private void quickNewChat() {
+        String def = Prefs.backend(this);
+        if (!SetupState.signedIn(this, def)) {
+            for (Account acc : Account.ALL) {
+                if (SetupState.signedIn(this, acc.agent)) {
+                    def = acc.agent;
+                    break;
+                }
+            }
+        }
+        Sessions.Session created = hub.create(def, true, Prefs.devMode(this));
+        switchToSession(created);
+        if (input != null) input.requestFocus();
+    }
+
+    private void newChatSheet() {
+        LinearLayout c = column(this);
+        TextView h = title(this, getString(R.string.main_new_chat), 18);
+        h.setPaddingRelative(0, 0, 0, dp(this, 8));
+        c.addView(h);
+        final Dialog[] d = new Dialog[1];
+        final boolean[] dev = {Prefs.devMode(this)};
+        LinearLayout sw = protect(switchRow(this, getString(R.string.chat_linux_tools),
+                getString(R.string.chat_linux_tools_info), dev[0], on -> dev[0] = on));
+        sw.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 12));
+        c.addView(sw, full());
+        String def = Prefs.backend(this);
+        for (Account acc : Account.ALL) {
+            String[] a = {acc.agent, acc.name(), acc.tagline()};
+            boolean ready = SetupState.signedIn(this, acc.agent);
+            if (!ready) a[2] = getString(SetupState.installed(this, acc.agent) ? R.string.main_new_chat_not_signed_in
+                    : R.string.main_new_chat_not_installed);
+            LinearLayout r = row(this);
+            r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
+            r.setBackgroundResource(ripple(this, false));
+            if (!ready) r.setAlpha(0.45f);
+            r.addView(agentTile(this, a[0]));
+            LinearLayout t = column(this);
+            t.setPaddingRelative(dp(this, 14), 0, 0, 0);
+            LinearLayout tr = row(this);
+            tr.addView(title(this, a[1], 15));
+            if (a[0].equals(def)) {
+                TextView tag = monoText(this, getString(R.string.main_new_chat_default), 11, ACCENT_TEXT);
+                tag.setPaddingRelative(dp(this, 6), dp(this, 1), dp(this, 6), dp(this, 1));
+                tag.setBackground(rounded(this, ACCENT_SOFT, 6));
+                LinearLayout.LayoutParams tp = wrap();
+                tp.setMarginStart(dp(this, 8));
+                tr.addView(tag, tp);
+            }
+            t.addView(tr);
+            t.addView(text(this, a[2], 13, MUTED));
+            r.addView(t, weight1());
+            r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+            r.setOnClickListener(v -> {
+                d[0].dismiss();
+                if (ready) switchToSession(hub.create(a[0], true, dev[0]));
+                else startActivity(new Intent(this, SignInActivity.class).putExtra("agent", a[0]));
+            });
+            c.addView(r, full());
+        }
+        d[0] = bottomSheet(this, c);
+        d[0].show();
+    }
+
+    private void sidebarChatMenu(final Sessions.Session target) {
+        LinearLayout c = column(this);
+        TextView h = single(title(this, target.label(), 18));
+        h.setPaddingRelative(0, 0, 0, dp(this, 8));
+        c.addView(h);
+        final Dialog[] d = new Dialog[1];
+        c.addView(sidebarMenuRow(getString(R.string.chat_menu_rename), TEXT, () -> {
+            d[0].dismiss();
+            renameChatSheet(target);
+        }), full());
+        c.addView(sidebarMenuRow(getString(target.pinned ? R.string.chat_menu_unpin : R.string.chat_menu_pin), TEXT, () -> {
+            d[0].dismiss();
+            hub.setPinned(target, !target.pinned);
+            if (sidebar != null) sidebar.render();
+        }), full());
+        c.addView(sidebarMenuRow(getString(R.string.main_delete_action), ERR, () -> {
+            d[0].dismiss();
+            confirmSheet(this, getString(R.string.main_delete_title), target.label(), getString(R.string.main_delete_action), true,
+                    () -> hub.delete(target));
+        }), full());
+        d[0] = bottomSheet(this, c);
+        d[0].show();
+    }
+
+    private View sidebarMenuRow(String label, int color, Runnable onTap) {
+        LinearLayout r = listRow(this);
+        r.setPaddingRelative(dp(this, 4), dp(this, 14), dp(this, 4), dp(this, 14));
+        r.addView(text(this, label, 16, color), weight1());
+        r.setOnClickListener(v -> onTap.run());
+        return r;
+    }
+
+    private void renameChatSheet(final Sessions.Session target) {
+        LinearLayout c = column(this);
+        c.addView(title(this, getString(R.string.chat_rename_title), 18));
+        final EditText name = new EditText(this);
+        name.setText(target.title);
+        name.setSelectAllOnFocus(true);
+        name.setHint(R.string.chat_rename_hint);
+        name.setHintTextColor(MUTED);
+        name.setTextColor(TEXT);
+        name.setTextSize(15);
+        name.setSingleLine(true);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        name.setPaddingRelative(dp(this, 12), dp(this, 12), dp(this, 12), dp(this, 12));
+        name.setBackground(outlined(this, BG, 12, OUTLINE, 1));
+        LinearLayout.LayoutParams np = full();
+        np.topMargin = dp(this, 12);
+        c.addView(name, np);
+        Button save = button(this, getString(R.string.chat_rename_save), true);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 52));
+        sp.topMargin = dp(this, 14);
+        c.addView(save, sp);
+        final Dialog d = bottomSheet(this, c);
+        save.setOnClickListener(v -> {
+            hub.rename(target, name.getText().toString());
+            d.dismiss();
+            if (sidebar != null) sidebar.render();
+            if (target == ses) refresh();
+        });
+        d.show();
+        name.requestFocus();
     }
 
     /** At (about) the end of the chat, where new messages show: set as the user scrolls (issue #73). */
@@ -954,6 +1309,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     public void onBackPressed() {
         if (modelOverlay != null) {
             dismissModelPopup();
+            return;
+        }
+        if (!wideMode && sidebarOpen) {
+            closeDrawer();
             return;
         }
         super.onBackPressed();

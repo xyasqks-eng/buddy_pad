@@ -633,6 +633,14 @@
     <string name="picker_select_effort">Select effort</string>
     <string name="picker_select_model">Select model</string>
     <string name="picker_recommended_models">Recommended models</string>
+    <string name="sidebar_toggle">Toggle sidebar</string>
+    <string name="sidebar_pinned">Pinned</string>
+    <string name="sidebar_recent">Chats</string>
+    <string name="sidebar_new_chat">New chat</string>
+    <string name="sidebar_files">Files</string>
+    <string name="sidebar_schedules">Scheduled</string>
+    <string name="sidebar_rules">Rules</string>
+    <string name="sidebar_settings">Settings</string>
     <string name="effort_quick_low">Toggle speed / max effort</string>
     <string name="effort_reset">Reset effort</string>
     <!-- "Auto" is the first effort option below it; "Higher" means the higher options. -->

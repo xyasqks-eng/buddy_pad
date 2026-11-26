@@ -146,14 +146,7 @@ final class ModelEffortCard extends FrameLayout {
 
         final boolean ultraTier = isUltraEffort(steps[count - 1][1], count);
 
-        // Top row: [⚡]   [Effort Title / Model >]   [↻]
-        LinearLayout top = new LinearLayout(ctx);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-
-        ImageButton bolt = iconAction(R.drawable.ms_bolt, ctx.getString(R.string.effort_quick_low));
-        top.addView(bolt, new LinearLayout.LayoutParams(dp(34), dp(34)));
-
+        // Clean centered header: Effort title + "Model ›" (tap to switch model)
         LinearLayout center = new LinearLayout(ctx);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -182,12 +175,7 @@ final class ModelEffortCard extends FrameLayout {
             showingModels = true;
             render();
         });
-        top.addView(center, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        ImageButton reset = iconAction(R.drawable.ms_restart_alt, ctx.getString(R.string.effort_reset));
-        top.addView(reset, new LinearLayout.LayoutParams(dp(34), dp(34)));
-
-        root.addView(top, new LinearLayout.LayoutParams(
+        root.addView(center, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final PillSlider slider = new PillSlider(ctx);
@@ -201,7 +189,6 @@ final class ModelEffortCard extends FrameLayout {
             String label = effortDisplayTitle(code, steps[idx][2], onUltra);
             levelTv.setText(label);
             levelTv.setTextColor(onUltra ? 0xFF9F6BFF : (code.isEmpty() ? textPrimary() : 0xFFE58A65));
-            bolt.setImageTintList(ColorStateList.valueOf(onUltra ? 0xFF9F6BFF : textMuted()));
         };
         paintHeader.run();
 
@@ -217,18 +204,6 @@ final class ModelEffortCard extends FrameLayout {
         };
 
         slider.setup(count, curIdx, ultraTier, (idx, ultra) -> applyIndex.accept(idx));
-
-        bolt.setOnClickListener(v -> {
-            int lowTarget = useNative ? Math.min(1, count - 1) : 0;
-            int target = current[0] == count - 1 ? lowTarget : count - 1;
-            slider.setIndex(target);
-            applyIndex.accept(target);
-        });
-
-        reset.setOnClickListener(v -> {
-            slider.setIndex(resetIdx);
-            applyIndex.accept(resetIdx);
-        });
 
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42));

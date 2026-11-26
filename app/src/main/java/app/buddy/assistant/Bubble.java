@@ -668,7 +668,7 @@ final class Bubble implements ChatHub.Listener {
         });
         inputRow.addView(shotBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
         // Overlay file/image picker without leaving current app
-        android.widget.ImageButton attach = Ui.iconButton(svc, R.drawable.ms_attach_file, svc.getString(R.string.bubble_attach), Ui.MUTED);
+        android.widget.ImageButton attach = Ui.iconButton(svc, R.drawable.ms_add, svc.getString(R.string.bubble_attach), Ui.MUTED);
         attach.setFocusable(false);
         attach.setOnClickListener(v -> pickAttachmentsInOverlay());
         inputRow.addView(attach, new LinearLayout.LayoutParams(dp(34), dp(34)));

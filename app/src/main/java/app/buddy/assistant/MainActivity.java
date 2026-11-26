@@ -42,6 +42,27 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             if (new SetupState(this).count() >= 3) Prefs.setOnboarded(this, true);
             else startActivity(new Intent(this, OnboardingActivity.class));
         }
+        // Tablet landscape: launch straight into the split-view ChatActivity workbench (sidebar + active chat)
+        if (state == null && Prefs.onboarded(this)
+                && getResources().getConfiguration().screenWidthDp >= 640
+                && !getIntent().getBooleanExtra("update", false)
+                && !getIntent().getBooleanExtra("askMic", false)) {
+            Sessions.Session target = hub.sessions.current;
+            if (target == null || target.archived || !target.parent.isEmpty()) {
+                target = null;
+                for (Sessions.Session s : hub.sessions.all) {
+                    if (s.parent.isEmpty() && !s.archived) {
+                        target = s;
+                        break;
+                    }
+                }
+            }
+            if (target == null) target = hub.create(Prefs.backend(this), true, Prefs.devMode(this));
+            hub.select(target);
+            startActivity(new Intent(this, ChatActivity.class).putExtra("id", target.id));
+            finish();
+            return;
+        }
         // Needed for the "Buddy is hidden" notification after dragging the bubble away.
         // from the "update available" notification
         if (state == null && getIntent().getBooleanExtra("update", false)) Updates.showSheet(this);

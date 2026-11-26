@@ -568,6 +568,14 @@
     <string name="picker_select_effort">选择推理强度</string>
     <string name="picker_select_model">选择模型</string>
     <string name="picker_recommended_models">推荐模型集</string>
+    <string name="sidebar_toggle">展开或收起侧边栏</string>
+    <string name="sidebar_pinned">置顶</string>
+    <string name="sidebar_recent">最近对话</string>
+    <string name="sidebar_new_chat">新对话</string>
+    <string name="sidebar_files">工作区文件</string>
+    <string name="sidebar_schedules">定时任务</string>
+    <string name="sidebar_rules">通知规则</string>
+    <string name="sidebar_settings">设置</string>
     <string name="effort_quick_low">快速切换推理强度</string>
     <string name="effort_reset">重置推理强度</string>
     <!-- "Auto" is the first effort option below it; "Higher" means the higher options. -->
