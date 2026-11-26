@@ -4232,7 +4232,7 @@ final class Bubble implements ChatHub.Listener {
         }
         copyOnLongPress(v, text);
         messages.addView(v, p);
-        if (kind == Kind.REPLY && turnStartedAt > 0) {
+        if (kind == Kind.BUDDY && turnStartedAt > 0) {
             long ms = SystemClock.uptimeMillis() - turnStartedAt;
             if (ms > 100 && ms < 600_000) {
                 TextView dur = Ui.monoText(svc, String.format(java.util.Locale.ROOT, "⏱ %.1fs", ms / 1000.0), 11, Ui.MUTED);
