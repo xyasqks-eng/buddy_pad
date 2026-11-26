@@ -112,7 +112,6 @@ final class Bubble implements ChatHub.Listener {
     private ImageButton alphaBtn, shotBtn;
     private final java.util.List<String> pendingAttachments = new java.util.ArrayList<>();
     private Runnable paintSendBtn;
-    private AvatarView avatarView;
     private ValueAnimator glowAnim;
     private long turnStartedAt;
     private ConfirmCallback pendingConfirm;
@@ -177,8 +176,7 @@ final class Bubble implements ChatHub.Listener {
         buildPanel();
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null
-                    && !(padMode() && (keyboardVisible() || SystemClock.uptimeMillis() - lastKeyAt < 1500))) {
+            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
                 // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
                 root.removeCallbacks(outsideCollapse);
                 root.postDelayed(outsideCollapse, 350);
@@ -255,12 +253,7 @@ final class Bubble implements ChatHub.Listener {
         ring = new RingView(svc);
         ring.setVisibility(View.GONE);
         faceBox.addView(ring, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
-        avatarView = new AvatarView(svc);
-        avatarView.setClickable(false);
-        avatarView.setFocusable(false);
-        faceBox.addView(avatarView, new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER));
         faceBox.addView(face, new FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER));
-        applyAvatarStyle();
         holdRing = new HoldRing(svc);
         faceBox.addView(holdRing, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
         // 4. screen readers: "double-tap and hold for actions"
@@ -625,15 +618,6 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout.LayoutParams qwp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         qwp.setMarginEnd(dp(4));
         padBar.addView(quotaWrap, qwp);
-        TextView avatarSwitchBtn = Ui.single(Ui.text(svc, "✦ 形象", 11, Ui.MUTED));
-        avatarSwitchBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
-        avatarSwitchBtn.setOnClickListener(v -> {
-            int next = AvatarView.cycleStyle(svc);
-            if (avatarView != null) avatarView.setStyle(next);
-            applyAvatarStyle();
-            toast("悬浮球形象：" + AvatarView.styleName(next));
-        });
-        padBar.addView(avatarSwitchBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         answerToggleBtn = Ui.single(Ui.text(svc, "对话 ▾", 11, Ui.MUTED));
         answerToggleBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
         answerToggleBtn.setOnClickListener(v -> setAnswerVisible(!answerVisible));
@@ -1927,15 +1911,6 @@ final class Bubble implements ChatHub.Listener {
         if (paintSendBtn != null) paintSendBtn.run();
     }
 
-    private void applyAvatarStyle() {
-        if (avatarView == null || face == null) return;
-        boolean custom = avatarView.getStyle() != AvatarView.STYLE_DEFAULT;
-        avatarView.setVisibility(custom ? View.VISIBLE : View.GONE);
-        // Keep face VISIBLE as the touch/drag/long-press target; only fade its alpha when custom avatar is drawn underneath.
-        face.setVisibility(View.VISIBLE);
-        face.setAlpha(custom ? 0f : 1f);
-    }
-
     private void updateGlow(boolean thinking) {
         // Keep composer border calm and static (no animated glow).
     }
@@ -2993,7 +2968,6 @@ final class Bubble implements ChatHub.Listener {
         stripText.setText(!ses.status.isEmpty() ? ses.status
                 : svc.getString(ses.running ? R.string.bubble_working : R.string.bubble_using_phone));
         if (log != null) log.setLive(ses.running);
-        if (avatarView != null) avatarView.setThinking(ses.running || controlling);
         updateGlow(ses.running || controlling);
     }
 
