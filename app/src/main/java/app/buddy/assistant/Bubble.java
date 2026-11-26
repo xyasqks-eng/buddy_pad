@@ -169,7 +169,7 @@ final class Bubble implements ChatHub.Listener {
         buildPanel();
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
+            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null && !padMode()) {
                 // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
                 root.removeCallbacks(outsideCollapse);
                 root.postDelayed(outsideCollapse, 350);
@@ -1002,7 +1002,6 @@ final class Bubble implements ChatHub.Listener {
             lp.x = dp(18);
             lp.y = dp(14);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                    | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                     | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
@@ -1859,22 +1858,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void updateGlow(boolean thinking) {
-        if (!padMode() || composer == null) return;
-        if (thinking) {
-            if (glowAnim == null) {
-                glowAnim = ValueAnimator.ofArgb(0xFF60A5FA, 0xFFA78BFA, 0xFFF472B6, 0xFF60A5FA);
-                glowAnim.setDuration(2400);
-                glowAnim.setRepeatCount(ValueAnimator.INFINITE);
-                glowAnim.addUpdateListener(a -> {
-                    int borderCol = (int) a.getAnimatedValue();
-                    composer.setBackground(rounded(0xDD141824, 24, borderCol, 2));
-                });
-            }
-            if (!glowAnim.isStarted()) glowAnim.start();
-        } else {
-            if (glowAnim != null && glowAnim.isStarted()) glowAnim.cancel();
-            composer.setBackground(rounded(0xDD141824, 24, 0x40FFFFFF, 1));
-        }
+        // Keep composer border calm and static (no animated glow).
     }
 
     private void startCropScreenshot() {
