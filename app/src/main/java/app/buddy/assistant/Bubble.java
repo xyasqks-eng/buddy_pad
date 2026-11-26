@@ -1013,11 +1013,22 @@ final class Bubble implements ChatHub.Listener {
         root.postDelayed(lateFit, 350);
     }
 
+    private int padWindowWidth(Rect usable) {
+        int pct = Prefs.padWidthPct(svc);
+        int maxW = Math.max(dp(300), usable.width() - dp(36));
+        return Math.min(maxW, Math.max(dp(300), usable.width() * pct / 100));
+    }
+
+    private int padCardHeight(Rect usable) {
+        int pct = Prefs.padHeightPct(svc);
+        return Math.max(dp(180), usable.height() * pct / 100);
+    }
+
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
             // Gemini-style single bottom-right translucent glass overlay (NO FLAG_BLUR_BEHIND so screen behind stays crisp!).
-            lp.width = Math.min(dp(400), Math.max(dp(300), usable.width() * 40 / 100));
+            lp.width = padWindowWidth(usable);
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
             lp.x = dp(18);
@@ -1115,7 +1126,7 @@ final class Bubble implements ChatHub.Listener {
                     }
                     if (panel.getVisibility() != GONE) {
                         LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) panel.getLayoutParams();
-                        int wantH = Math.min(dp(340), Math.max(dp(180), usable().height() * 44 / 100));
+                        int wantH = padCardHeight(usable());
                         int room = availH - bottomH - dp(8);
                         int clamped = room < dp(96) ? 0 : Math.min(wantH, room);
                         pp.height = clamped;
@@ -1127,7 +1138,7 @@ final class Bubble implements ChatHub.Listener {
             stack.setOrientation(LinearLayout.VERTICAL);
             stack.setGravity(Gravity.END);
 
-            int cardH = Math.min(dp(320), Math.max(dp(200), usable().height() * 42 / 100));
+            int cardH = padCardHeight(usable());
             // Translucent dark glass cards with crisp hairline border (no full-screen blur)
             panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
             composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
@@ -1206,6 +1217,19 @@ final class Bubble implements ChatHub.Listener {
                 wm.updateViewLayout(root, lp);
             }
         });
+    }
+
+    /** Panel size settings changed in Settings: apply immediately if the panel is open. */
+    void applyPanelSize() {
+        if (!expanded) return;
+        placePanel();
+        applyExpandedParams();
+        try {
+            wm.updateViewLayout(root, lp);
+        } catch (Exception ignored) {
+        }
+        fitPanelHeight();
+        scrollToEnd();
     }
 
     /** The screen rotated: size the panel (or place the bubble) for the new orientation. */
@@ -1763,9 +1787,9 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
 
-        int w = Math.min(dp(420), Math.max(dp(300), u.width() * 40 / 100));
+        int w = padWindowWidth(u);
         int availAbove = Math.max(dp(180), compTop - u.top - gap - dp(8));
-        int h = Math.min(dp(360), availAbove);
+        int h = Math.min(padCardHeight(u), availAbove);
         answerLp.width = w;
         answerLp.height = h;
         if (answerX >= 0 && answerY >= 0) {

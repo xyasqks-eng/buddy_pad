@@ -1373,6 +1373,17 @@
     <!-- Choice: a smaller panel. Keep it short. -->
     <string name="setup_panel_compact">紧凑</string>
     <string name="setup_panel_size_info">“全屏”会铺满整个屏幕。“紧凑”更小，并会避开屏幕边缘，因此侧边手势仍可正常使用。</string>
+    <string name="setup_pad_panel_width">悬浮聊天框宽度（平板横屏）</string>
+    <string name="setup_pad_w_38">小 38%</string>
+    <string name="setup_pad_w_48">中 48%</string>
+    <string name="setup_pad_w_60">大 60%</string>
+    <string name="setup_pad_w_75">超大 75%</string>
+    <string name="setup_pad_panel_height">悬浮聊天框高度（平板横屏）</string>
+    <string name="setup_pad_h_42">小 42%</string>
+    <string name="setup_pad_h_58">中 58%</string>
+    <string name="setup_pad_h_72">大 72%</string>
+    <string name="setup_pad_h_84">超高 84%</string>
+    <string name="setup_pad_panel_size_info">调节平板横屏时右下角悬浮聊天框的宽和高（默认中档 48% × 58%）。选超高档时会自动给底部输入框留出安全空间，不会被顶出屏幕。</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">点按一下即可打开麦克风：说出你的需求，停顿时就会发送。长按气泡可打开对话及更多操作。</string>
     <string name="setup_read_aloud">朗读回复</string>

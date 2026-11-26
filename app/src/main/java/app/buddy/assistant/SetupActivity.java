@@ -1302,9 +1302,36 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         tap.addView(segmented(this, new String[][]{{"full", getString(R.string.setup_panel_full)},
                 {"compact", getString(R.string.setup_panel_compact)}}, Prefs.panelSize(this), false, v -> {
             Prefs.setPanelSize(this, v);
+            BuddyService svc = BuddyService.get();
+            if (svc != null) svc.applyPanelSize();
             render();
         }), topGap(10));
         tap.addView(text(this, getString(R.string.setup_panel_size_info), 13, MUTED), topGap(8));
+        tap.addView(title(this, getString(R.string.setup_pad_panel_width), 15), topGap(18));
+        tap.addView(segmented(this, new String[][]{
+                {"38", getString(R.string.setup_pad_w_38)},
+                {"48", getString(R.string.setup_pad_w_48)},
+                {"60", getString(R.string.setup_pad_w_60)},
+                {"75", getString(R.string.setup_pad_w_75)}},
+                String.valueOf(Prefs.padWidthPct(this)), false, v -> {
+            Prefs.setPadWidthPct(this, Integer.parseInt(v));
+            BuddyService svc = BuddyService.get();
+            if (svc != null) svc.applyPanelSize();
+            render();
+        }), topGap(10));
+        tap.addView(title(this, getString(R.string.setup_pad_panel_height), 15), topGap(16));
+        tap.addView(segmented(this, new String[][]{
+                {"42", getString(R.string.setup_pad_h_42)},
+                {"58", getString(R.string.setup_pad_h_58)},
+                {"72", getString(R.string.setup_pad_h_72)},
+                {"84", getString(R.string.setup_pad_h_84)}},
+                String.valueOf(Prefs.padHeightPct(this)), false, v -> {
+            Prefs.setPadHeightPct(this, Integer.parseInt(v));
+            BuddyService svc = BuddyService.get();
+            if (svc != null) svc.applyPanelSize();
+            render();
+        }), topGap(10));
+        tap.addView(text(this, getString(R.string.setup_pad_panel_size_info), 13, MUTED), topGap(8));
         ex.addView(tap, full());
         addCard(ex);
     }

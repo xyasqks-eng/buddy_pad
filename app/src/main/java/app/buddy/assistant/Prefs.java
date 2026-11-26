@@ -412,6 +412,24 @@ final class Prefs {
         sp(c).edit().putString("panel_size", size).apply();
     }
 
+    /** Pad landscape floating chat panel width as a percentage of usable screen width (30..90, default 48). */
+    static int padWidthPct(Context c) {
+        return Math.max(30, Math.min(90, sp(c).getInt("pad_panel_width_pct", 48)));
+    }
+
+    static void setPadWidthPct(Context c, int pct) {
+        sp(c).edit().putInt("pad_panel_width_pct", Math.max(30, Math.min(90, pct))).apply();
+    }
+
+    /** Pad landscape floating chat card height as a percentage of usable screen height (30..88, default 58). */
+    static int padHeightPct(Context c) {
+        return Math.max(30, Math.min(88, sp(c).getInt("pad_panel_height_pct", 58)));
+    }
+
+    static void setPadHeightPct(Context c, int pct) {
+        sp(c).edit().putInt("pad_panel_height_pct", Math.max(30, Math.min(88, pct))).apply();
+    }
+
     /** The agent of the chat live voice starts from the hold menu or the power button; "" for the default agent. */
     static String liveAgent(Context c) {
         String a = sp(c).getString("live_agent", "");

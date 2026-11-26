@@ -527,6 +527,13 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         });
     }
 
+    /** Resize the open floating panel after size settings change in the app. */
+    void applyPanelSize() {
+        main.post(() -> {
+            if (bubble != null) bubble.applyPanelSize();
+        });
+    }
+
     /** Buddy's look changed in Settings: the bubble shows the new face. */
     void applyFace() {
         main.post(() -> {

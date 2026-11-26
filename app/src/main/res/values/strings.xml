@@ -1521,6 +1521,17 @@
     <!-- Choice: a smaller panel. Keep it short. -->
     <string name="setup_panel_compact">Compact</string>
     <string name="setup_panel_size_info">Full goes edge to edge. Compact is smaller and keeps clear of the screen edges, so side gestures keep working.</string>
+    <string name="setup_pad_panel_width">Floating panel width (tablet landscape)</string>
+    <string name="setup_pad_w_38">S 38%</string>
+    <string name="setup_pad_w_48">M 48%</string>
+    <string name="setup_pad_w_60">L 60%</string>
+    <string name="setup_pad_w_75">XL 75%</string>
+    <string name="setup_pad_panel_height">Floating panel height (tablet landscape)</string>
+    <string name="setup_pad_h_42">S 42%</string>
+    <string name="setup_pad_h_58">M 58%</string>
+    <string name="setup_pad_h_72">L 72%</string>
+    <string name="setup_pad_h_84">XL 84%</string>
+    <string name="setup_pad_panel_size_info">Adjust the width and height of the bottom-right floating chat overlay in tablet landscape mode. Taller sizes automatically leave room for the input box.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">One tap opens the mic: say what you want and it sends when you pause. Hold the bubble for the chat and more.</string>
     <string name="setup_read_aloud">Read replies aloud</string>
