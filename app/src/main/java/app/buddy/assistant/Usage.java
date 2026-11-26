@@ -206,6 +206,36 @@ final class Usage {
         return l != null ? l : "暂无额度记录";
     }
 
+    /** Structured quota rows for visual progress-bar panel: [group, windowLabel, remainingPctStr, resetTimeText]. */
+    static java.util.List<String[]> bars(Context c, String agent) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        if (!reports(agent)) return out;
+        SharedPreferences p = sp(c, agent);
+        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return out;
+        if ("agy".equals(agent)) {
+            addBar(c, out, "Gemini 模型", "5 小时剩余", p.getInt("gemini_5h", -1), p.getLong("gemini_5h_reset", 0));
+            addBar(c, out, "Gemini 模型", "一周剩余", p.getInt("gemini_week", -1), p.getLong("gemini_week_reset", 0));
+            addBar(c, out, "Claude / GPT", "5 小时剩余", p.getInt("claude_5h", -1), p.getLong("claude_5h_reset", 0));
+            addBar(c, out, "Claude / GPT", "一周剩余", p.getInt("claude_week", -1), p.getLong("claude_week_reset", 0));
+            return out;
+        }
+        String grp = "claude".equals(agent) ? "Claude 套餐" : "Codex 套餐";
+        long now = System.currentTimeMillis();
+        if (p.contains(FIVE) && p.getLong(FIVE + "_reset", 0) >= now) {
+            addBar(c, out, grp, "5 小时剩余", Math.max(0, 100 - p.getInt(FIVE, 0)), p.getLong(FIVE + "_reset", 0));
+        }
+        if (p.contains(WEEK) && p.getLong(WEEK + "_reset", 0) >= now) {
+            addBar(c, out, grp, "一周剩余", Math.max(0, 100 - p.getInt(WEEK, 0)), p.getLong(WEEK + "_reset", 0));
+        }
+        return out;
+    }
+
+    private static void addBar(Context c, java.util.List<String[]> out, String group, String label, int rem, long resetMs) {
+        if (rem < 0) return;
+        String reset = resetMs > 0 ? when(c, resetMs) + " 重置" : "";
+        out.add(new String[]{group, label, String.valueOf(rem), reset});
+    }
+
     /** "5-hour 62% · resets 16:40 / weekly 30% · resets Fri 09:00" for the signed-in account, or null when not known. */
     static String line(Context c, String agent) {
         return text(c, agent, false);

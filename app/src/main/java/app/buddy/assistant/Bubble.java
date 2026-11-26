@@ -606,20 +606,7 @@ final class Bubble implements ChatHub.Listener {
         padBar.setPaddingRelative(dp(4), 0, 0, dp(2));
         quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.MUTED));
         quotaBadge.setPaddingRelative(dp(4), dp(2), dp(6), dp(2));
-        quotaBadge.setOnClickListener(v -> {
-            if (sessions != null && sessions.current != null) {
-                String det = Usage.detailText(svc, sessions.current.backend);
-                if (det != null) Toast.makeText(svc, det, Toast.LENGTH_LONG).show();
-                if ("agy".equals(sessions.current.backend)) {
-                    quotaBadge.setText("刷新中…");
-                    Usage.refreshAgyAsync(svc, () -> {
-                        updateQuotaBadge();
-                        String fresh = Usage.detailText(svc, "agy");
-                        if (fresh != null) Toast.makeText(svc, fresh, Toast.LENGTH_LONG).show();
-                    });
-                }
-            }
-        });
+        quotaBadge.setOnClickListener(v -> showQuotaPanel());
         padBar.addView(quotaBadge, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         padBar.addView(new View(svc), new LinearLayout.LayoutParams(0, 1, 1));
         TextView avatarSwitchBtn = Ui.single(Ui.text(svc, "✦ 形象", 11, Ui.MUTED));
@@ -2429,11 +2416,37 @@ final class Bubble implements ChatHub.Listener {
 
     /** The chip: pick this chat's model and effort (the next message uses them). */
     private boolean pickingModel;
+    /** The quota badge: show visual 5h / weekly quota progress bars. */
+    private boolean pickingQuota;
+
+    private void showQuotaPanel() {
+        hideKeyboard();
+        if (pickingQuota && showingList) {
+            closePicker();
+            return;
+        }
+        showingList = true;
+        picking = false;
+        pickingModel = false;
+        pickingQuota = true;
+        if (padMode()) setAnswerVisible(true);
+        renderSessionList();
+        showListMode();
+        updateViewing();
+        updateHeader();
+        if (sessions != null && sessions.current != null && "agy".equals(sessions.current.backend)) {
+            Usage.refreshAgyAsync(svc, () -> {
+                updateQuotaBadge();
+                if (pickingQuota && showingList) renderSessionList();
+            });
+        }
+    }
 
     private void showModelPicker() {
         hideKeyboard();
         showingList = true;
         picking = false;
+        pickingQuota = false;
         pickingModel = true;
         if (padMode()) setAnswerVisible(true);
         renderSessionList();
@@ -2444,6 +2457,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void closePicker() {
         pickingModel = false;
+        pickingQuota = false;
         showingList = false;
         if (padMode()) resizeAnswerForPicker(false);
         renderCurrent();
@@ -2452,6 +2466,86 @@ final class Bubble implements ChatHub.Listener {
 
     private void resizeAnswerForPicker(boolean compactPicker) {
         layoutPadAnswerWindow(0);
+    }
+
+    private void renderQuotaPanel() {
+        final Sessions.Session ses = sessions.current;
+        LinearLayout topBar = new LinearLayout(svc);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPaddingRelative(dp(6), dp(4), dp(6), dp(8));
+        TextView title = Ui.title(svc, "额度监控", 15);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        TextView refreshBtn = Ui.single(Ui.text(svc, "刷新 ↻", 12, Ui.ACCENT_TEXT));
+        refreshBtn.setBackground(rounded(Ui.CARD2, 12, Ui.OUTLINE, 1));
+        refreshBtn.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
+        refreshBtn.setOnClickListener(v -> {
+            refreshBtn.setText("刷新中…");
+            Usage.refreshAgyAsync(svc, () -> {
+                updateQuotaBadge();
+                if (pickingQuota && showingList) renderSessionList();
+            });
+        });
+        topBar.addView(refreshBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView doneBtn = Ui.single(Ui.text(svc, "返回", 12, Ui.MUTED));
+        doneBtn.setPaddingRelative(dp(10), dp(4), dp(6), dp(4));
+        doneBtn.setOnClickListener(v -> closePicker());
+        topBar.addView(doneBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sessionList.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        java.util.List<String[]> rows = Usage.bars(svc, ses.backend);
+        if (rows.isEmpty()) {
+            TextView empty = Ui.text(svc, "agy".equals(ses.backend) ? "正在拉取反重力 5h / 周额度，请稍候…" : "当前智能体暂无可读取的套餐额度", 13, Ui.MUTED);
+            empty.setPaddingRelative(dp(10), dp(18), dp(10), dp(18));
+            sessionList.addView(empty);
+            return;
+        }
+        String lastGroup = null;
+        LinearLayout card = null;
+        for (String[] row : rows) {
+            String grp = row[0], label = row[1], reset = row[3];
+            int pct = 0;
+            try { pct = Integer.parseInt(row[2]); } catch (Exception ignored) {}
+            if (!grp.equals(lastGroup)) {
+                lastGroup = grp;
+                card = new LinearLayout(svc);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(rounded(0xFF22242B, 16, 0x28FFFFFF, 1));
+                card.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
+                TextView gh = Ui.title(svc, grp, 13);
+                gh.setTextColor(Ui.MUTED);
+                gh.setPaddingRelative(0, 0, 0, dp(6));
+                card.addView(gh);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(dp(4), dp(4), dp(4), dp(8));
+                sessionList.addView(card, clp);
+            }
+            LinearLayout meta = new LinearLayout(svc);
+            meta.setGravity(Gravity.CENTER_VERTICAL);
+            TextView ltv = Ui.text(svc, label, 13, Ui.TEXT);
+            TextView rtv = Ui.monoText(svc, pct + "%" + (reset.isEmpty() ? "" : " · " + reset), 11, Ui.MUTED);
+            meta.addView(ltv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            meta.addView(rtv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            card.addView(meta, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            // Visual horizontal progress bar
+            FrameLayout track = new FrameLayout(svc);
+            track.setBackground(rounded(0xFF333640, 5, 0, 0));
+            final int barColor = pct >= 50 ? 0xFF34C759 : (pct >= 20 ? 0xFFFF9F0A : 0xFFFF453A);
+            final int clamped = Math.max(0, Math.min(100, pct));
+            View fill = new View(svc);
+            fill.setBackground(rounded(barColor, 5, 0, 0));
+            LinearLayout barRow = new LinearLayout(svc);
+            barRow.setOrientation(LinearLayout.HORIZONTAL);
+            if (clamped > 0) barRow.addView(fill, new LinearLayout.LayoutParams(0, dp(8), clamped));
+            if (clamped < 100) barRow.addView(new View(svc), new LinearLayout.LayoutParams(0, dp(8), 100 - clamped));
+            track.addView(barRow, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(8)));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
+            tlp.topMargin = dp(5);
+            tlp.bottomMargin = dp(10);
+            card.addView(track, tlp);
+        }
     }
 
     private void renderModelPicker() {
@@ -2467,59 +2561,24 @@ final class Bubble implements ChatHub.Listener {
             }
             LinearLayout sliderBox = new LinearLayout(svc);
             sliderBox.setOrientation(LinearLayout.VERTICAL);
-            sliderBox.setBackground(rounded(Ui.CARD, 14, Ui.OUTLINE, 1));
-            sliderBox.setPaddingRelative(dp(12), dp(8), dp(12), dp(8));
-            LinearLayout headerRow = new LinearLayout(svc);
-            headerRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView el = Ui.text(svc, svc.getString(R.string.bubble_effort), 12, Ui.MUTED);
-            TextView valTv = Ui.text(svc, efforts[curIdx][1], 12, Ui.ACCENT_TEXT);
-            valTv.setTypeface(Ui.sans(svc, 600));
-            headerRow.addView(el, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            headerRow.addView(valTv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            sliderBox.addView(headerRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            sliderBox.setPaddingRelative(dp(6), dp(4), dp(6), dp(10));
 
-            android.widget.SeekBar bar = new android.widget.SeekBar(svc);
-            bar.setMax(efforts.length - 1);
-            bar.setProgress(curIdx);
-            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-            bar.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-            bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
-                    if (progress >= 0 && progress < efforts.length) {
-                        valTv.setText(efforts[progress][1]);
-                        if (fromUser) hub.setEffort(ses, efforts[progress][0]);
-                    }
-                }
+            TextView topLabel = Ui.text(svc, Models.chip(ses) + "  ›", 15, Ui.TEXT);
+            topLabel.setTypeface(Ui.sans(svc, 600));
+            topLabel.setGravity(Gravity.CENTER);
+            topLabel.setPaddingRelative(0, dp(2), 0, dp(10));
+            sliderBox.addView(topLabel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-                @Override
-                public void onStartTrackingTouch(android.widget.SeekBar seekBar) {
-                }
-
-                @Override
-                public void onStopTrackingTouch(android.widget.SeekBar seekBar) {
-                }
+            PillSlider slider = new PillSlider(svc);
+            slider.setup(efforts.length, curIdx, idx -> {
+                hub.setEffort(ses, efforts[idx][0]);
+                topLabel.setText(Models.chip(ses) + "  ›");
             });
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            blp.topMargin = dp(4);
-            sliderBox.addView(bar, blp);
-
-            LinearLayout ticks = new LinearLayout(svc);
-            ticks.setOrientation(LinearLayout.HORIZONTAL);
-            for (int i = 0; i < efforts.length; i++) {
-                TextView tk = Ui.single(Ui.text(svc, efforts[i][1], 10, Ui.MUTED));
-                tk.setGravity(i == 0 ? Gravity.START : (i == efforts.length - 1 ? Gravity.END : Gravity.CENTER));
-                ticks.addView(tk, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            }
-            sliderBox.addView(ticks, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            sblp.setMargins(dp(4), dp(4), dp(4), dp(8));
-            sessionList.addView(sliderBox, sblp);
+            sliderBox.addView(slider, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
+            sessionList.addView(sliderBox, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        TextView ml = Ui.sectionLabel(svc, svc.getString(R.string.bubble_model));
-        ml.setPaddingRelative(dp(8), dp(6), 0, dp(2));
-        sessionList.addView(ml);
-        Models.refresh(svc, () -> { // a service's list changed meanwhile: the picker again, with it
+
+        Models.refresh(svc, () -> {
             if (pickingModel) renderSessionList();
         });
         java.util.List<String[]> options = Models.options(ses.backend, true);
@@ -2528,43 +2587,53 @@ final class Bubble implements ChatHub.Listener {
             android.widget.EditText search = Ui.listFilter(svc, svc.getString(R.string.chat_model_search), found);
             LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             qp.leftMargin = qp.rightMargin = dp(4);
-            qp.bottomMargin = dp(4);
+            qp.bottomMargin = dp(6);
             sessionList.addView(search, qp);
         }
+
+        // Sleek rounded dark dropdown card for models (checkmark on right, clean typography)
+        LinearLayout menuCard = new LinearLayout(svc);
+        menuCard.setOrientation(LinearLayout.VERTICAL);
+        menuCard.setBackground(rounded(0xFF22242A, 18, 0x26FFFFFF, 1));
+        menuCard.setPaddingRelative(dp(6), dp(6), dp(6), dp(6));
+
         View heading = null;
         for (final String[] o : options) {
-            if (o[0] == null) { // a service's models
+            if (o[0] == null) {
                 TextView sl = Ui.sectionLabel(svc, o[1]);
-                sl.setPaddingRelative(dp(8), dp(14), 0, dp(2));
-                sessionList.addView(sl);
+                sl.setPaddingRelative(dp(12), dp(10), dp(12), dp(4));
+                menuCard.addView(sl);
                 heading = sl;
                 continue;
             }
             boolean on = o[0].equals(ses.model);
             LinearLayout r = Ui.listRow(svc);
             r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPaddingRelative(dp(8), dp(10), dp(8), dp(10));
-            FrameLayout radio = new FrameLayout(svc);
-            radio.setBackground(rounded(0x00000000, 11, on ? Ui.ACCENT : Ui.MUTED, 2));
-            if (on) {
-                View in = new View(svc);
-                in.setBackground(Ui.oval(Ui.ACCENT));
-                radio.addView(in, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER));
-            }
-            r.addView(radio, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            r.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
             LinearLayout t = new LinearLayout(svc);
             t.setOrientation(LinearLayout.VERTICAL);
-            t.setPaddingRelative(dp(14), 0, 0, 0);
-            t.addView(Ui.title(svc, o[1], 15));
-            t.addView(Ui.single(Ui.monoText(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, Ui.MUTED)));
+            TextView nameTv = Ui.text(svc, o[1], 14, on ? android.graphics.Color.WHITE : Ui.TEXT);
+            if (on) nameTv.setTypeface(Ui.sans(svc, 600));
+            t.addView(nameTv);
+            if (o[0].isEmpty()) {
+                TextView sub = Ui.single(Ui.text(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 11, Ui.MUTED));
+                t.addView(sub);
+            }
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            if (on) {
+                ImageView chk = Ui.icon(svc, R.drawable.ms_check, android.graphics.Color.WHITE, 18);
+                r.addView(chk, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            }
             r.setOnClickListener(v -> {
                 if (!o[0].equals(ses.model)) hub.setModel(ses, o[0]);
                 closePicker();
             });
-            sessionList.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            menuCard.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             found.add(new Object[]{r, Ui.modelKey(o), heading});
         }
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(dp(4), dp(2), dp(4), dp(4));
+        sessionList.addView(menuCard, mlp);
     }
 
     private void showNewChat() {
@@ -2596,6 +2665,10 @@ final class Bubble implements ChatHub.Listener {
 
     private void renderSessionList() {
         sessionList.removeAllViews();
+        if (pickingQuota) {
+            renderQuotaPanel();
+            return;
+        }
         if (pickingModel) {
             renderModelPicker();
             return;
