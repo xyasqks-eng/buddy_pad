@@ -246,9 +246,11 @@ final class Bubble implements ChatHub.Listener {
         ring = new RingView(svc);
         ring.setVisibility(View.GONE);
         faceBox.addView(ring, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
-        faceBox.addView(face, new FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER));
         avatarView = new AvatarView(svc);
+        avatarView.setClickable(false);
+        avatarView.setFocusable(false);
         faceBox.addView(avatarView, new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER));
+        faceBox.addView(face, new FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER));
         applyAvatarStyle();
         holdRing = new HoldRing(svc);
         faceBox.addView(holdRing, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
@@ -1860,7 +1862,9 @@ final class Bubble implements ChatHub.Listener {
         if (avatarView == null || face == null) return;
         boolean custom = avatarView.getStyle() != AvatarView.STYLE_DEFAULT;
         avatarView.setVisibility(custom ? View.VISIBLE : View.GONE);
-        face.setVisibility(custom ? View.GONE : View.VISIBLE);
+        // Keep face VISIBLE as the touch/drag/long-press target; only fade its alpha when custom avatar is drawn underneath.
+        face.setVisibility(View.VISIBLE);
+        face.setAlpha(custom ? 0f : 1f);
     }
 
     private void updateGlow(boolean thinking) {
