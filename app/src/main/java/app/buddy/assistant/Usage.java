@@ -17,6 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class Usage {
     private static final String FIVE = "five_hour", WEEK = "seven_day";
     private static final AtomicBoolean agyRefreshing = new AtomicBoolean(false);
+    private static final java.util.List<Runnable> agyCallbacks = new java.util.ArrayList<>();
+
+    static boolean isAgyRefreshing() {
+        return agyRefreshing.get();
+    }
 
     private Usage() {
     }
@@ -75,7 +80,7 @@ final class Usage {
         return warning;
     }
 
-    /** Parse TSV output from `agy -p /usage` and save remaining & used percentages. Returns true if any row was parsed. */
+    /** Parse TSV or space-aligned output from `agy -p /usage` and save remaining & used percentages. Returns true if any row was parsed. */
     static boolean parseAgyOutput(Context c, String stdout) {
         if (stdout == null || stdout.isEmpty()) return false;
         int g5 = -1, gw = -1, c5 = -1, cw = -1;
@@ -83,7 +88,10 @@ final class Usage {
         long fiveReset = 0, weekReset = 0;
         int min5 = 101, minW = 101;
         for (String line : stdout.split("\n")) {
-            String[] p = line.trim().split("\t");
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            String[] p = trimmed.split("\t");
+            if (p.length < 4) p = trimmed.split("\\s{2,}");
             if (p.length < 4 || !p[2].trim().endsWith("%")) continue;
             String group = p[0].trim();
             String kind = p[1].trim();
@@ -94,10 +102,14 @@ final class Usage {
                 continue;
             }
             long resetMs = 0;
+            String rawTs = p[3].trim();
             try {
-                resetMs = Instant.parse(p[3].trim()).toEpochMilli();
+                String iso = rawTs.endsWith(" UTC") ? rawTs.replace(" UTC", ":00Z").replace(" ", "T") : rawTs;
+                long parsed = Instant.parse(iso).toEpochMilli();
+                // 1970-01-01 means full / unstarted window, treat as 0 (no active countdown)
+                resetMs = parsed >= 946_684_800_000L ? parsed : 0L;
             } catch (Exception ignored) {
-                resetMs = System.currentTimeMillis() + 3600_000L;
+                resetMs = 0L;
             }
             boolean isFive = kind.contains("Five");
             boolean isWeek = kind.contains("Week");
@@ -124,20 +136,32 @@ final class Usage {
         return true;
     }
 
-    /** Refresh Antigravity quota in the background via `agy -p /usage` and run onDone on the main thread. */
+    /** Refresh Antigravity quota in the background via `agy -p /usage` and run all queued callbacks on the main thread. */
     static void refreshAgyAsync(Context c, Runnable onDone) {
+        synchronized (agyCallbacks) {
+            if (onDone != null) agyCallbacks.add(onDone);
+        }
         if (!agyRefreshing.compareAndSet(false, true)) return;
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             try {
                 if (Linux.installed(app)) {
-                    String out = Linux.exec(app, "agy -p /usage --print-timeout 15s", 25);
+                    String out = Linux.exec(app, "timeout 22 /root/.local/bin/agy -p /usage --print-timeout 15s </dev/null 2>/dev/null", 28);
                     parseAgyOutput(app, out);
                 }
             } catch (Exception ignored) {
             } finally {
                 agyRefreshing.set(false);
-                if (onDone != null) new Handler(Looper.getMainLooper()).post(onDone);
+                java.util.List<Runnable> runNow;
+                synchronized (agyCallbacks) {
+                    runNow = new java.util.ArrayList<>(agyCallbacks);
+                    agyCallbacks.clear();
+                }
+                if (!runNow.isEmpty()) {
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        for (Runnable r : runNow) r.run();
+                    });
+                }
             }
         }, "agy-usage").start();
     }
@@ -232,7 +256,7 @@ final class Usage {
 
     private static void addBar(Context c, java.util.List<String[]> out, String group, String label, int rem, long resetMs) {
         if (rem < 0) return;
-        String reset = resetMs > 0 ? when(c, resetMs) + " 重置" : "";
+        String reset = resetMs >= 946_684_800_000L ? when(c, resetMs) + " 重置" : (rem == 100 ? "满额" : "");
         out.add(new String[]{group, label, String.valueOf(rem), reset});
     }
 

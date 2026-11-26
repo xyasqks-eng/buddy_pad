@@ -2,8 +2,8 @@ package app.buddy.assistant;
 
 /** Single source of the app version; read by build.sh and app/build.gradle.kts. */
 final class BuildInfo {
-    static final String VERSION = "2.4.0-pad12";
-    static final int VERSION_CODE = 275;
+    static final String VERSION = "2.4.0-pad13";
+    static final int VERSION_CODE = 276;
 
     private BuildInfo() {
     }

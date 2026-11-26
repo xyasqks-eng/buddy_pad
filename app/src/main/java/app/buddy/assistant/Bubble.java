@@ -402,7 +402,8 @@ final class Bubble implements ChatHub.Listener {
         expandIcon = toolIcon(R.drawable.ms_open_in_full, svc.getString(R.string.bubble_open_in_app), Ui.MUTED, v -> openInApp(false));
         top.addView(expandIcon);
         closeIcon = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED, v -> {
-            if (padMode() && answerVisible) setAnswerVisible(false);
+            if (showingList) closePicker();
+            else if (padMode() && answerVisible) setAnswerVisible(false);
             else collapse();
         });
         top.addView(closeIcon);
@@ -604,11 +605,17 @@ final class Bubble implements ChatHub.Listener {
         padBar = new LinearLayout(svc);
         padBar.setGravity(Gravity.CENTER_VERTICAL);
         padBar.setPaddingRelative(dp(4), 0, 0, dp(2));
-        quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.MUTED));
-        quotaBadge.setPaddingRelative(dp(4), dp(2), dp(6), dp(2));
+        quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.TEXT));
+        quotaBadge.setBackground(rounded(0x22FFFFFF, 8, 0, 0));
+        quotaBadge.setPaddingRelative(dp(7), dp(2), dp(7), dp(2));
         quotaBadge.setOnClickListener(v -> showQuotaPanel());
-        padBar.addView(quotaBadge, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        padBar.addView(new View(svc), new LinearLayout.LayoutParams(0, 1, 1));
+        FrameLayout quotaWrap = new FrameLayout(svc);
+        quotaWrap.addView(quotaBadge, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams qwp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        qwp.setMarginEnd(dp(4));
+        padBar.addView(quotaWrap, qwp);
         TextView avatarSwitchBtn = Ui.single(Ui.text(svc, "✦ 形象", 11, Ui.MUTED));
         avatarSwitchBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
         avatarSwitchBtn.setOnClickListener(v -> {
@@ -690,6 +697,7 @@ final class Bubble implements ChatHub.Listener {
             return false;
         });
         input.setOnFocusChangeListener((v, has) -> {
+            if (has && padMode() && pickingQuota) closePicker();
             refit();
             updatePaste();
         });
@@ -828,7 +836,7 @@ final class Bubble implements ChatHub.Listener {
             composer.setVisibility(View.GONE);
         } else if (shown) {
             liveBar.setVisibility(View.GONE);
-            composer.setVisibility(showingList ? View.GONE : View.VISIBLE);
+            composer.setVisibility((showingList && !padMode()) ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -947,9 +955,12 @@ final class Bubble implements ChatHub.Listener {
             // the soft keyboard (never double-lift lp.y!). Only hide the answer card while soft keyboard is open.
             if (root.getPaddingBottom() != 0) root.setPaddingRelative(0, 0, 0, 0);
             boolean kbUp = !hwKb && insetIme > dp(80);
-            if (panel != null && !pickingModel) {
+            if (panel != null && !pickingModel && !pickingQuota) {
                 int wantVis = kbUp ? View.GONE : (answerVisible ? View.VISIBLE : View.GONE);
-                if (panel.getVisibility() != wantVis) panel.setVisibility(wantVis);
+                if (panel.getVisibility() != wantVis) {
+                    panel.setVisibility(wantVis);
+                    reanchorPadWindow();
+                }
             }
             return;
         }
@@ -990,6 +1001,7 @@ final class Bubble implements ChatHub.Listener {
             lp.y = dp(14);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(0);
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
         }
@@ -1059,8 +1071,35 @@ final class Bubble implements ChatHub.Listener {
         if (pad) {
             removeAnswerWindow();
             // Gemini-style single vertical stack anchored at bottom-right:
-            // [compact answer card (~46% screen height, hidden while typing)] + 8dp gap + [pill composer]
-            LinearLayout stack = new LinearLayout(svc);
+            // Always measures the bottom composer FIRST and strictly clamps the upper card height to the
+            // remaining room so the composer can NEVER be pushed off-screen (with or without keyboard / pickers).
+            LinearLayout stack = new LinearLayout(svc) {
+                @Override
+                protected void onMeasure(int w, int h) {
+                    int maxH = Math.max(dp(120), usable().height() - dp(32));
+                    int availH = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED
+                            ? maxH : Math.min(MeasureSpec.getSize(h), maxH);
+                    int bottomH = 0;
+                    for (int i = 0; i < getChildCount(); i++) {
+                        View c = getChildAt(i);
+                        if (c == panel || c.getVisibility() == GONE) continue;
+                        LinearLayout.LayoutParams cp = (LinearLayout.LayoutParams) c.getLayoutParams();
+                        c.measure(
+                                getChildMeasureSpec(w, getPaddingLeft() + getPaddingRight() + cp.leftMargin + cp.rightMargin, cp.width),
+                                MeasureSpec.makeMeasureSpec(availH, MeasureSpec.AT_MOST));
+                        bottomH += c.getMeasuredHeight() + cp.topMargin + cp.bottomMargin;
+                    }
+                    if (panel.getVisibility() != GONE) {
+                        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) panel.getLayoutParams();
+                        int wantH = Math.min(dp(340), Math.max(dp(180), usable().height() * 44 / 100));
+                        int room = availH - bottomH - dp(8);
+                        int clamped = room < dp(96) ? 0 : Math.min(wantH, room);
+                        pp.height = clamped;
+                        pp.bottomMargin = clamped > 0 ? dp(8) : 0;
+                    }
+                    super.onMeasure(w, h);
+                }
+            };
             stack.setOrientation(LinearLayout.VERTICAL);
             stack.setGravity(Gravity.END);
 
@@ -1234,6 +1273,10 @@ final class Bubble implements ChatHub.Listener {
         if (!expanded) return;
         if (Voice.listening()) Voice.stopListening();
         expanded = false;
+        showingList = false;
+        picking = false;
+        pickingModel = false;
+        pickingQuota = false;
         svc.marks().setPanelOpen(false);
         updateViewing();
         unregisterBack();
@@ -1596,6 +1639,7 @@ final class Bubble implements ChatHub.Listener {
         root.removeCallbacks(outsideCollapse);
         if (keyboardVisible()) hideKeyboard();
         else if (changing) endChange();
+        else if (showingList) closePicker();
         else collapse();
     }
 
@@ -1730,15 +1774,38 @@ final class Bubble implements ChatHub.Listener {
         if (answerRoot != null) answerRoot.removeAllViews();
     }
 
+    private void reanchorPadWindow() {
+        if (!expanded || !padMode() || root == null || lp == null) return;
+        applyExpandedParams();
+        try {
+            wm.updateViewLayout(root, lp);
+        } catch (Exception ignored) {
+        }
+        root.requestLayout();
+        root.post(() -> {
+            if (!expanded || !padMode() || root == null || lp == null) return;
+            applyExpandedParams();
+            try {
+                wm.updateViewLayout(root, lp);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private void setAnswerVisible(boolean show) {
         answerVisible = show;
         if (padMode() && panel != null) {
+            panel.animate().cancel();
+            panel.setScaleX(1f);
+            panel.setScaleY(1f);
+            panel.setAlpha(answerTranslucent ? 0.86f : 1f);
             panel.setVisibility(show ? View.VISIBLE : View.GONE);
+            reanchorPadWindow();
         } else if (answerRoot != null) {
             answerRoot.setVisibility(show ? View.VISIBLE : View.GONE);
         }
         if (answerToggleBtn != null) answerToggleBtn.setText(show ? "最小化 ▾" : "展开对话 ▴");
-        if (show) scrollToEnd();
+        if (show && !showingList) scrollToEnd();
     }
 
     private void toggleAnswerAlpha() {
@@ -2398,14 +2465,15 @@ final class Bubble implements ChatHub.Listener {
         if (showingList) renderSessionList();
     }
 
-    /** The chats list or the new-chat picker is showing: no composer, like the app's Chats tab. */
+    /** The chats list or the new-chat picker is showing: no composer on phones; Pad mode keeps the bottom composer anchored. */
     private void showListMode() {
         listScroll.setVisibility(showingList ? View.VISIBLE : View.GONE);
         scrollFrame.setVisibility(showingList ? View.GONE : View.VISIBLE);
         if (composer != null && voiceBar != null && voiceBar.getVisibility() != View.VISIBLE) {
-            composer.setVisibility(showingList ? View.GONE : View.VISIBLE);
+            composer.setVisibility((showingList && !padMode()) ? View.GONE : View.VISIBLE);
         }
         paintLive();
+        reanchorPadWindow();
     }
 
     /** "+": pick the agent for a new chat, as in the app's New chat sheet. */
@@ -2429,21 +2497,25 @@ final class Bubble implements ChatHub.Listener {
         picking = false;
         pickingModel = false;
         pickingQuota = true;
-        if (padMode()) setAnswerVisible(true);
-        renderSessionList();
-        showListMode();
-        updateViewing();
-        updateHeader();
         if (sessions != null && sessions.current != null && "agy".equals(sessions.current.backend)) {
             Usage.refreshAgyAsync(svc, () -> {
                 updateQuotaBadge();
                 if (pickingQuota && showingList) renderSessionList();
             });
         }
+        if (padMode()) setAnswerVisible(true);
+        renderSessionList();
+        showListMode();
+        updateViewing();
+        updateHeader();
     }
 
     private void showModelPicker() {
         hideKeyboard();
+        if (pickingModel && showingList) {
+            closePicker();
+            return;
+        }
         showingList = true;
         picking = false;
         pickingQuota = false;
@@ -2462,6 +2534,7 @@ final class Bubble implements ChatHub.Listener {
         if (padMode()) resizeAnswerForPicker(false);
         renderCurrent();
         updateHeader();
+        reanchorPadWindow();
     }
 
     private void resizeAnswerForPicker(boolean compactPicker) {
@@ -2472,11 +2545,12 @@ final class Bubble implements ChatHub.Listener {
         final Sessions.Session ses = sessions.current;
         LinearLayout topBar = new LinearLayout(svc);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPaddingRelative(dp(6), dp(4), dp(6), dp(8));
-        TextView title = Ui.title(svc, "额度监控", 15);
-        topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        topBar.setPaddingRelative(dp(6), dp(2), dp(6), dp(8));
+        boolean loading = "agy".equals(ses.backend) && Usage.isAgyRefreshing();
+        TextView hint = Ui.text(svc, loading ? "正在同步最新额度…" : "剩余额度与重置时间", 12, Ui.MUTED);
+        topBar.addView(hint, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        TextView refreshBtn = Ui.single(Ui.text(svc, "刷新 ↻", 12, Ui.ACCENT_TEXT));
+        TextView refreshBtn = Ui.single(Ui.text(svc, loading ? "刷新中…" : "刷新 ↻", 12, Ui.ACCENT_TEXT));
         refreshBtn.setBackground(rounded(Ui.CARD2, 12, Ui.OUTLINE, 1));
         refreshBtn.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
         refreshBtn.setOnClickListener(v -> {
@@ -2489,14 +2563,20 @@ final class Bubble implements ChatHub.Listener {
         topBar.addView(refreshBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView doneBtn = Ui.single(Ui.text(svc, "返回", 12, Ui.MUTED));
-        doneBtn.setPaddingRelative(dp(10), dp(4), dp(6), dp(4));
+        doneBtn.setPaddingRelative(dp(10), dp(4), dp(4), dp(4));
         doneBtn.setOnClickListener(v -> closePicker());
         topBar.addView(doneBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         sessionList.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         java.util.List<String[]> rows = Usage.bars(svc, ses.backend);
         if (rows.isEmpty()) {
-            TextView empty = Ui.text(svc, "agy".equals(ses.backend) ? "正在拉取反重力 5h / 周额度，请稍候…" : "当前智能体暂无可读取的套餐额度", 13, Ui.MUTED);
+            String emptyMsg;
+            if ("agy".equals(ses.backend)) {
+                emptyMsg = loading ? "正在拉取反重力 5h / 周额度，请稍候…" : "暂未获取到额度数据，请点击右上角「刷新 ↻」重试";
+            } else {
+                emptyMsg = "当前智能体暂无可读取的套餐额度";
+            }
+            TextView empty = Ui.text(svc, emptyMsg, 13, Ui.MUTED);
             empty.setPaddingRelative(dp(10), dp(18), dp(10), dp(18));
             sessionList.addView(empty);
             return;
@@ -2640,6 +2720,7 @@ final class Bubble implements ChatHub.Listener {
         hideKeyboard();
         showingList = true;
         pickingModel = false;
+        pickingQuota = false;
         picking = true;
         pickDev = Prefs.devMode(svc);
         renderSessionList();
@@ -2651,9 +2732,10 @@ final class Bubble implements ChatHub.Listener {
     // ------------------------------------------------------------ sessions
 
     private void toggleSessionList() {
-        showingList = !showingList || picking || pickingModel;
+        showingList = !showingList || picking || pickingModel || pickingQuota;
         picking = false;
         pickingModel = false;
+        pickingQuota = false;
         if (showingList) {
             hideKeyboard();
             renderSessionList();
@@ -2830,7 +2912,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Show the current chat's history in the panel. */
     private void renderCurrent() {
-        if (!showingList) picking = pickingModel = false;
+        if (!showingList) picking = pickingModel = pickingQuota = false;
         showListMode();
         messages.removeAllViews();
         log = null;
@@ -2867,11 +2949,12 @@ final class Bubble implements ChatHub.Listener {
 
     private void updateHeader() {
         Sessions.Session ses = sessions.current;
-        header.setText(pickingModel ? svc.getString(R.string.bubble_model_effort_title)
+        header.setText(pickingQuota ? "额度监控"
+                : pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
         subtitle.setText(Models.chip(ses));
-        modelChip.setVisibility(showingList ? View.GONE : View.VISIBLE);
+        modelChip.setVisibility((showingList && !padMode()) ? View.GONE : View.VISIBLE);
         updateQuotaBadge();
         renderHelpers(showingList ? null : ses);
         linuxTag.setVisibility(!showingList && ses.dev ? View.VISIBLE : View.GONE);
