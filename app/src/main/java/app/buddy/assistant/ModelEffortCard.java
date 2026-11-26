@@ -20,7 +20,8 @@ import android.widget.Toast;
 
 /**
  * Shared two-stage floating card for selecting reasoning effort (PillSlider with Ultra starry tier)
- * and switching models (clean checkmark list), used by both Bubble and ChatActivity.
+ * and switching models (clean collapsed checkmark list), used by both Bubble and ChatActivity.
+ * Supports both native agent efforts (Claude/Codex) and suffix-grouped variant models (Antigravity).
  */
 final class ModelEffortCard extends FrameLayout {
     interface Host {
@@ -49,8 +50,7 @@ final class ModelEffortCard extends FrameLayout {
         this.maxListHeightPx = maxListHeightPx;
         this.host = host;
 
-        String[][] efforts = Models.efforts(ses);
-        this.showingModels = (efforts == null || efforts.length <= 1);
+        this.showingModels = !hasSlider();
         setClipChildren(false);
         setClipToPadding(false);
         render();
@@ -63,15 +63,22 @@ final class ModelEffortCard extends FrameLayout {
         return !showingModels;
     }
 
+    private boolean hasSlider() {
+        String[][] nativeEfforts = Models.efforts(ses);
+        if (nativeEfforts != null && nativeEfforts.length > 1) return true;
+        Models.VariantGroup vg = Models.variantGroupFor(ses);
+        return vg != null && vg.levels.size() > 1;
+    }
+
     private int dp(int v) {
         return Ui.dp(ctx, v);
     }
 
     private GradientDrawable cardBg() {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(dark ? 0xF526272B : 0xFCFFFFFF);
+        d.setColor(dark ? 0xFC242529 : 0xFDFFFFFF);
         d.setCornerRadius(dp(20));
-        d.setStroke(dp(1), dark ? 0x26FFFFFF : 0x1F000000);
+        d.setStroke(dp(1), dark ? 0x2BFFFFFF : 0x1F000000);
         return d;
     }
 
@@ -88,7 +95,7 @@ final class ModelEffortCard extends FrameLayout {
         card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg());
-        card.setElevation(dp(12));
+        card.setElevation(dp(14));
         card.setClickable(true); // swallow touches so scrim behind doesn't dismiss
 
         if (showingModels) {
@@ -102,22 +109,42 @@ final class ModelEffortCard extends FrameLayout {
     }
 
     private void buildEffortCard(LinearLayout root) {
-        final String[][] efforts = Models.efforts(ses);
-        if (efforts == null || efforts.length <= 1) {
+        final String[][] nativeEfforts = Models.efforts(ses);
+        final boolean useNative = nativeEfforts != null && nativeEfforts.length > 1;
+        final Models.VariantGroup vg = useNative ? null : Models.variantGroupFor(ses);
+
+        if (!useNative && (vg == null || vg.levels.size() <= 1)) {
             showingModels = true;
             buildModelList(root);
             return;
         }
         root.setPaddingRelative(dp(14), dp(12), dp(14), dp(14));
 
+        // Normalize both modes into a single array: {actionValue, effortCode, effortLabel}
+        final int count = useNative ? nativeEfforts.length : vg.levels.size();
+        final String[][] steps = new String[count][3];
         int curIdx = 0;
-        for (int i = 0; i < efforts.length; i++) {
-            if (efforts[i][0].equals(ses.effort)) {
-                curIdx = i;
-                break;
+        final int resetIdx;
+        if (useNative) {
+            resetIdx = 0;
+            for (int i = 0; i < count; i++) {
+                steps[i][0] = nativeEfforts[i][0];
+                steps[i][1] = nativeEfforts[i][0];
+                steps[i][2] = nativeEfforts[i][1];
+                if (nativeEfforts[i][0].equals(ses.effort)) curIdx = i;
+            }
+        } else {
+            resetIdx = vg.defaultIndex;
+            curIdx = vg.currentIndex;
+            for (int i = 0; i < count; i++) {
+                String[] lv = vg.levels.get(i);
+                steps[i][0] = lv[0]; // real variant model ID
+                steps[i][1] = lv[1]; // effort code ("low", "medium", "high", "xhigh")
+                steps[i][2] = lv[2]; // localized label
             }
         }
-        final boolean ultraTier = isUltraEffort(efforts[efforts.length - 1][0], efforts.length);
+
+        final boolean ultraTier = isUltraEffort(steps[count - 1][1], count);
 
         // Top row: [⚡]   [Effort Title / Model >]   [↻]
         LinearLayout top = new LinearLayout(ctx);
@@ -140,7 +167,7 @@ final class ModelEffortCard extends FrameLayout {
         levelTv.setSingleLine(true);
 
         final TextView modelTv = new TextView(ctx);
-        modelTv.setText(Models.shownModel(ses) + "  ›");
+        modelTv.setText((useNative ? Models.shownModel(ses) : vg.baseName) + "  ›");
         modelTv.setTextColor(textMuted());
         modelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         modelTv.setTypeface(Ui.sans(ctx, 500));
@@ -165,42 +192,42 @@ final class ModelEffortCard extends FrameLayout {
 
         final PillSlider slider = new PillSlider(ctx);
         slider.setForceDark(dark);
-        final Runnable[] paintHeader = new Runnable[1];
         final int[] current = {curIdx};
-        paintHeader[0] = () -> {
+
+        final Runnable paintHeader = () -> {
             int idx = current[0];
-            String code = efforts[idx][0];
-            String label = effortDisplayTitle(code, efforts[idx][1], ultraTier && idx == efforts.length - 1);
-            boolean onUltra = ultraTier && idx == efforts.length - 1;
+            String code = steps[idx][1];
+            boolean onUltra = ultraTier && idx == count - 1;
+            String label = effortDisplayTitle(code, steps[idx][2], onUltra);
             levelTv.setText(label);
-            levelTv.setTextColor(onUltra ? 0xFF9F6BFF : (idx == 0 ? textPrimary() : 0xFFE58A65));
+            levelTv.setTextColor(onUltra ? 0xFF9F6BFF : (code.isEmpty() ? textPrimary() : 0xFFE58A65));
             bolt.setImageTintList(ColorStateList.valueOf(onUltra ? 0xFF9F6BFF : textMuted()));
         };
-        paintHeader[0].run();
+        paintHeader.run();
 
-        slider.setup(efforts.length, curIdx, ultraTier, (idx, ultra) -> {
+        final java.util.function.IntConsumer applyIndex = idx -> {
             current[0] = idx;
-            hub.setEffort(ses, efforts[idx][0]);
-            paintHeader[0].run();
+            if (useNative) {
+                hub.setEffort(ses, steps[idx][0]);
+            } else {
+                if (!steps[idx][0].equals(ses.model)) hub.setModel(ses, steps[idx][0]);
+            }
+            paintHeader.run();
             if (host != null) host.onStateChanged();
-        });
+        };
+
+        slider.setup(count, curIdx, ultraTier, (idx, ultra) -> applyIndex.accept(idx));
 
         bolt.setOnClickListener(v -> {
-            // Quick-toggle between lowest non-auto effort (index 1) and highest effort
-            int target = current[0] == efforts.length - 1 ? Math.min(1, efforts.length - 1) : efforts.length - 1;
-            current[0] = target;
+            int lowTarget = useNative ? Math.min(1, count - 1) : 0;
+            int target = current[0] == count - 1 ? lowTarget : count - 1;
             slider.setIndex(target);
-            hub.setEffort(ses, efforts[target][0]);
-            paintHeader[0].run();
-            if (host != null) host.onStateChanged();
+            applyIndex.accept(target);
         });
 
         reset.setOnClickListener(v -> {
-            current[0] = 0;
-            slider.setIndex(0);
-            hub.setEffort(ses, efforts[0][0]);
-            paintHeader[0].run();
-            if (host != null) host.onStateChanged();
+            slider.setIndex(resetIdx);
+            applyIndex.accept(resetIdx);
         });
 
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -225,8 +252,7 @@ final class ModelEffortCard extends FrameLayout {
         head.setTypeface(Ui.sans(ctx, 500));
         headerRow.addView(head, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        String[][] efforts = Models.efforts(ses);
-        if (efforts != null && efforts.length > 1) {
+        if (hasSlider()) {
             TextView backBtn = new TextView(ctx);
             backBtn.setText("‹ " + ctx.getString(R.string.chat_effort));
             backBtn.setTextColor(dark ? 0xFFE58A65 : Ui.ACCENT_TEXT);
@@ -243,7 +269,7 @@ final class ModelEffortCard extends FrameLayout {
         root.addView(headerRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        java.util.List<String[]> options = Models.options(ses.backend, true);
+        java.util.List<String[]> options = Models.collapsedOptions(ses.backend, true);
         java.util.List<Object[]> found = new java.util.ArrayList<>();
         if (options.size() > Ui.SEARCH_FROM) {
             EditText search = Ui.listFilter(ctx, ctx.getString(R.string.chat_model_search), found);
@@ -278,14 +304,13 @@ final class ModelEffortCard extends FrameLayout {
                 addedOwnGroupHeader = true;
                 continue;
             }
-            // Insert "推荐模型集" right after Default before the agent's own models, matching reference layout
             if (!o[0].isEmpty() && !addedOwnGroupHeader) {
                 TextView sl = groupLabel(ctx.getString(R.string.picker_recommended_models));
                 list.addView(sl);
                 heading = sl;
                 addedOwnGroupHeader = true;
             }
-            boolean on = o[0].equals(ses.model);
+            boolean on = Models.optionSelected(ses, o);
             known |= on;
 
             LinearLayout row = new LinearLayout(ctx);
@@ -335,7 +360,14 @@ final class ModelEffortCard extends FrameLayout {
             }
 
             row.setOnClickListener(v -> {
-                if (!o[0].equals(ses.model)) hub.setModel(ses, o[0]);
+                String targetId;
+                if (o.length > 2 && "__variant__".equals(o[2])) {
+                    String prefer = Models.currentEffortCode(ses);
+                    targetId = Models.pickVariantId(ses.backend, o[1], prefer, o[0]);
+                } else {
+                    targetId = o[0];
+                }
+                if (!targetId.equals(ses.model)) hub.setModel(ses, targetId);
                 if (host != null) {
                     host.onStateChanged();
                     host.onDismiss();
@@ -394,7 +426,6 @@ final class ModelEffortCard extends FrameLayout {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
 
-        // Custom model ID row (kept compact at the bottom)
         LinearLayout other = new LinearLayout(ctx);
         other.setOrientation(LinearLayout.HORIZONTAL);
         other.setGravity(Gravity.CENTER_VERTICAL);
@@ -461,7 +492,7 @@ final class ModelEffortCard extends FrameLayout {
     private static boolean isUltraEffort(String lastCode, int count) {
         if (count < 2 || lastCode == null) return false;
         String c = lastCode.toLowerCase(java.util.Locale.ROOT);
-        return "max".equals(c) || "xhigh".equals(c) || "ultra".equals(c) || count >= 4;
+        return "max".equals(c) || "xhigh".equals(c) || "ultra".equals(c);
     }
 
     private static String effortDisplayTitle(String code, String fallbackLabel, boolean ultra) {

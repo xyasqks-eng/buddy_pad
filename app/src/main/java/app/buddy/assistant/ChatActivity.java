@@ -9,9 +9,11 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -350,6 +352,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pill.setBackground(outlined(this, CARD, 28, LINE, 1));
         RichEditText field = new RichEditText(this);
         field.onImages(this::addFiles); // pasted, or from the keyboard's clipboard (issue #6)
+        field.setEnterSends(true);
         input = field;
         input.setHint(getString(R.string.chat_input_hint, ses.brainName()));
         input.setHintTextColor(MUTED);
@@ -361,6 +364,23 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         input.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 4));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN && !event.isShiftPressed() && !event.isCtrlPressed())) {
+                send();
+                return true;
+            }
+            return false;
+        });
+        input.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_ENTER && !event.isShiftPressed() && !event.isCtrlPressed()) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) send();
+                return true;
+            }
+            return false;
+        });
         // a quoted message waits above the text, in a box of its own, until sent or taken away
         quoteBox = row(this);
         quoteBox.setGravity(Gravity.CENTER_VERTICAL);

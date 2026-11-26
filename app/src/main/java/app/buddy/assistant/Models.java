@@ -326,9 +326,185 @@ final class Models {
         return out;
     }
 
+    /** A collapsed family of models that only differ by trailing effort suffix, e.g. "Gemini 4 Neon (Low/Medium/High/XHigh)". */
+    static final class VariantGroup {
+        final String baseName;
+        /** Sorted low → high: each row is {modelId, effortCode, effortLabel}. */
+        final java.util.List<String[]> levels;
+        final int defaultIndex;
+        final int currentIndex;
+
+        VariantGroup(String baseName, java.util.List<String[]> levels, int defaultIndex, int currentIndex) {
+            this.baseName = baseName;
+            this.levels = levels;
+            this.defaultIndex = defaultIndex;
+            this.currentIndex = currentIndex;
+        }
+    }
+
+    private static final java.util.regex.Pattern VARIANT_SUFFIX = java.util.regex.Pattern.compile(
+            "^(.+?)\\s*\\((minimal|low|medium|high|xhigh|max|ultra)\\)$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Returns {baseName, normalizedEffortCode} if name ends with a known effort suffix, else null. */
+    static String[] parseVariant(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = VARIANT_SUFFIX.matcher(name.trim());
+        if (!m.matches()) return null;
+        return new String[]{m.group(1).trim(), m.group(2).toLowerCase(java.util.Locale.ROOT)};
+    }
+
+    private static int effortRank(String code) {
+        if (code == null) return 50;
+        switch (code.toLowerCase(java.util.Locale.ROOT)) {
+            case "minimal": return 0;
+            case "low": return 1;
+            case "medium": return 2;
+            case "high": return 3;
+            case "xhigh": return 4;
+            case "max": return 5;
+            case "ultra": return 6;
+            default: return 50;
+        }
+    }
+
+    /** Build all ≥2-level variant groups for this backend's own model list. */
+    private static java.util.Map<String, java.util.List<String[]>> buildVariantGroups(String backend) {
+        java.util.Map<String, java.util.List<String[]>> raw = new java.util.LinkedHashMap<>();
+        java.util.List<String[]> opts = options(backend, false);
+        for (String[] o : opts) {
+            if (o[0] == null || o[0].isEmpty()) continue;
+            String[] p = parseVariant(o[1]);
+            if (p == null) continue;
+            java.util.List<String[]> list = raw.computeIfAbsent(p[0], k -> new java.util.ArrayList<>());
+            boolean dup = false;
+            for (String[] ex : list) if (ex[1].equals(p[1])) { dup = true; break; }
+            if (!dup) list.add(new String[]{o[0], p[1], effortLabel(p[1])});
+        }
+        java.util.Map<String, java.util.List<String[]>> out = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, java.util.List<String[]>> e : raw.entrySet()) {
+            if (e.getValue().size() >= 2) out.put(e.getKey(), e.getValue());
+        }
+        return out;
+    }
+
+    /** If the session's active model belongs to a multi-level variant group (e.g. Antigravity), return it for the slider. */
+    static VariantGroup variantGroupFor(Sessions.Session s) {
+        String ref = effective(s);
+        if (Providers.of(ref) != null) return null;
+        String activeId = !ref.isEmpty() ? ref : (!s.actualModel.isEmpty() ? s.actualModel : defaultId(s.backend));
+        if (activeId == null || activeId.isEmpty()) return null;
+        java.util.Map<String, java.util.List<String[]>> groups = buildVariantGroups(s.backend);
+        for (java.util.Map.Entry<String, java.util.List<String[]>> e : groups.entrySet()) {
+            java.util.List<String[]> unsorted = e.getValue();
+            boolean hit = false;
+            for (String[] r : unsorted) {
+                if (r[0].equals(activeId)) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) continue;
+            String firstListedId = unsorted.get(0)[0];
+            java.util.List<String[]> sorted = new java.util.ArrayList<>(unsorted);
+            sorted.sort((a, b) -> Integer.compare(effortRank(a[1]), effortRank(b[1])));
+            int curIdx = 0, defIdx = 0;
+            for (int i = 0; i < sorted.size(); i++) {
+                if (sorted.get(i)[0].equals(activeId)) curIdx = i;
+                if (sorted.get(i)[0].equals(firstListedId)) defIdx = i;
+            }
+            return new VariantGroup(e.getKey(), sorted, defIdx, curIdx);
+        }
+        return null;
+    }
+
+    /**
+     * Options for the clean model picker: collapses multi-effort model variants (like "Gemini 4 Neon (Low/Medium/High/XHigh)")
+     * into a single row {representativeId, baseName, "__variant__"}.
+     */
+    static java.util.List<String[]> collapsedOptions(String backend, boolean services) {
+        java.util.List<String[]> all = options(backend, services);
+        java.util.Map<String, java.util.List<String[]>> groups = buildVariantGroups(backend);
+        if (groups.isEmpty()) return all;
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        java.util.Set<String> emitted = new java.util.HashSet<>();
+        for (String[] o : all) {
+            if (o[0] == null || o[0].isEmpty() || Providers.of(o[0]) != null) {
+                out.add(o);
+                continue;
+            }
+            String[] p = parseVariant(o[1]);
+            if (p != null && groups.containsKey(p[0])) {
+                if (emitted.add(p[0])) {
+                    out.add(new String[]{o[0], p[0], "__variant__"});
+                }
+            } else {
+                out.add(o);
+            }
+        }
+        return out;
+    }
+
+    /** Whether a session's explicitly selected model matches a collapsed option row. */
+    static boolean optionSelected(Sessions.Session s, String[] row) {
+        if (row == null || row[0] == null) return false;
+        if (row[0].isEmpty()) return s.model.isEmpty();
+        if (row.length > 2 && "__variant__".equals(row[2])) {
+            if (s.model.isEmpty()) return false;
+            java.util.Map<String, java.util.List<String[]>> groups = buildVariantGroups(s.backend);
+            java.util.List<String[]> list = groups.get(row[1]);
+            if (list != null) {
+                for (String[] v : list) if (v[0].equals(s.model)) return true;
+            }
+            return false;
+        }
+        return row[0].equals(s.model);
+    }
+
+    /** Pick the best variant model id inside baseName matching preferEffortCode (or nearest rank, else default). */
+    static String pickVariantId(String backend, String baseName, String preferEffortCode, String fallbackId) {
+        java.util.Map<String, java.util.List<String[]>> groups = buildVariantGroups(backend);
+        java.util.List<String[]> list = groups.get(baseName);
+        if (list == null || list.isEmpty()) return fallbackId;
+        if (preferEffortCode != null && !preferEffortCode.isEmpty()) {
+            for (String[] v : list) {
+                if (v[1].equalsIgnoreCase(preferEffortCode)) return v[0];
+            }
+            int wantRank = effortRank(preferEffortCode);
+            String bestId = list.get(0)[0];
+            int bestDiff = Integer.MAX_VALUE;
+            for (String[] v : list) {
+                int d = Math.abs(effortRank(v[1]) - wantRank);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    bestId = v[0];
+                }
+            }
+            return bestId;
+        }
+        return list.get(0)[0];
+    }
+
+    /** Current effort code for the session, from native effort or from its variant model suffix. */
+    static String currentEffortCode(Sessions.Session s) {
+        if (!s.effort.isEmpty()) return s.effort;
+        VariantGroup vg = variantGroupFor(s);
+        return vg != null ? vg.levels.get(vg.currentIndex)[1] : "";
+    }
+
+    /** Display name without redundant trailing effort suffix when the model is in a variant group. */
+    static String shownBaseModel(Sessions.Session s) {
+        VariantGroup vg = variantGroupFor(s);
+        if (vg != null) {
+            return s.model.isEmpty() ? BuddyApp.str(R.string.models_name_default, vg.baseName) : vg.baseName;
+        }
+        return shownModel(s);
+    }
+
     /** A level's name: translated for the ones Buddy knows, the agent's own word for a new one ("ultra" → "Ultra"). */
     private static String effortLabel(String e) {
         switch (e) {
+            case "minimal": return BuddyApp.str(R.string.models_effort_low);
             case "low": return BuddyApp.str(R.string.models_effort_low);
             case "medium": return BuddyApp.str(R.string.models_effort_medium);
             case "high": return BuddyApp.str(R.string.models_effort_high);
@@ -349,7 +525,20 @@ final class Models {
     /** "model · effort" for the chip in a chat's message box: the agent's name is in the title and the box's hint. */
     static String chip(Sessions.Session s) {
         int ctx = contextPercent(s);
-        return shownModel(s) + (s.effort.isEmpty() ? "" : " " + effortLabel(s.effort))
+        VariantGroup vg = variantGroupFor(s);
+        String base;
+        String eff;
+        if (vg != null && s.effort.isEmpty()) {
+            String[] cur = vg.levels.get(vg.currentIndex);
+            base = vg.baseName;
+            boolean isUltra = vg.currentIndex == vg.levels.size() - 1
+                    && ("xhigh".equalsIgnoreCase(cur[1]) || "max".equalsIgnoreCase(cur[1]) || "ultra".equalsIgnoreCase(cur[1]));
+            eff = isUltra ? "Ultra" : cur[2];
+        } else {
+            base = shownModel(s);
+            eff = s.effort.isEmpty() ? "" : effortLabel(s.effort);
+        }
+        return base + (eff.isEmpty() ? "" : " " + eff)
                 + (ctx >= 50 ? " · " + BuddyApp.str(R.string.models_chip_context, ctx) : "");
     }
 

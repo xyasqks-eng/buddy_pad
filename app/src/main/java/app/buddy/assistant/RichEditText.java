@@ -28,11 +28,16 @@ final class RichEditText extends EditText {
 
     private static final String[] TYPES = {"image/*"};
     private Images images;
+    private boolean enterSends;
     /** What came from the keyboard while its images are copied: the access it granted lasts while it's kept. */
     private final List<Object> holding = new ArrayList<>();
 
     RichEditText(Context c) {
         super(c);
+    }
+
+    void setEnterSends(boolean on) {
+        enterSends = on;
     }
 
     void onImages(Images l) {
@@ -65,6 +70,10 @@ final class RichEditText extends EditText {
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
         InputConnection ic = super.onCreateInputConnection(out);
+        if (enterSends && out != null) {
+            // Keep multi-line wrapping while showing a Send action key instead of newline on soft keyboards
+            out.imeOptions &= ~EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        }
         if (ic == null || images == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return ic;
         out.contentMimeTypes = TYPES;
         return new InputConnectionWrapper(ic, false) {

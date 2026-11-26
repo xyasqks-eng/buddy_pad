@@ -681,6 +681,7 @@ final class Bubble implements ChatHub.Listener {
         inputRow.addView(chipBox, cbp);
         RichEditText field = new RichEditText(svc);
         field.onImages(this::pasteImages); // from the keyboard's clipboard, say (issue #6)
+        field.setEnterSends(true);
         input = field;
         input.setHint(svc.getString(R.string.bubble_input_hint, "Buddy"));
         input.setHintTextColor(Ui.MUTED);
@@ -691,6 +692,15 @@ final class Bubble implements ChatHub.Listener {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN && !event.isShiftPressed() && !event.isCtrlPressed())) {
+                send();
+                return true;
+            }
+            return false;
+        });
         input.setPaddingRelative(dp(6), dp(6), dp(6), dp(6));
         input.setBackground(null);
         // Bluetooth keyboard shortcut: Enter sends, Shift+Enter inserts newline
