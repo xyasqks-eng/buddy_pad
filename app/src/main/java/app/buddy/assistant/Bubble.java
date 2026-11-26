@@ -110,6 +110,9 @@ final class Bubble implements ChatHub.Listener {
     private ImageButton alphaBtn, shotBtn;
     private final java.util.List<String> pendingAttachments = new java.util.ArrayList<>();
     private Runnable paintSendBtn;
+    private AvatarView avatarView;
+    private ValueAnimator glowAnim;
+    private long turnStartedAt;
     private ConfirmCallback pendingConfirm;
     /** A card that waits its turn behind the one shown (another chat asked meanwhile). */
     private static final class Card {
@@ -244,6 +247,9 @@ final class Bubble implements ChatHub.Listener {
         ring.setVisibility(View.GONE);
         faceBox.addView(ring, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
         faceBox.addView(face, new FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER));
+        avatarView = new AvatarView(svc);
+        faceBox.addView(avatarView, new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER));
+        applyAvatarStyle();
         holdRing = new HoldRing(svc);
         faceBox.addView(holdRing, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
         // 4. screen readers: "double-tap and hold for actions"
@@ -599,13 +605,30 @@ final class Bubble implements ChatHub.Listener {
         quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.MUTED));
         quotaBadge.setPaddingRelative(dp(4), dp(2), dp(6), dp(2));
         quotaBadge.setOnClickListener(v -> {
-            if (sessions != null && sessions.current != null && "agy".equals(sessions.current.backend)) {
-                quotaBadge.setText("刷新中…");
-                Usage.refreshAgyAsync(svc, this::updateQuotaBadge);
+            if (sessions != null && sessions.current != null) {
+                String det = Usage.detailText(svc, sessions.current.backend);
+                if (det != null) Toast.makeText(svc, det, Toast.LENGTH_LONG).show();
+                if ("agy".equals(sessions.current.backend)) {
+                    quotaBadge.setText("刷新中…");
+                    Usage.refreshAgyAsync(svc, () -> {
+                        updateQuotaBadge();
+                        String fresh = Usage.detailText(svc, "agy");
+                        if (fresh != null) Toast.makeText(svc, fresh, Toast.LENGTH_LONG).show();
+                    });
+                }
             }
         });
         padBar.addView(quotaBadge, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         padBar.addView(new View(svc), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView avatarSwitchBtn = Ui.single(Ui.text(svc, "✦ 形象", 11, Ui.MUTED));
+        avatarSwitchBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
+        avatarSwitchBtn.setOnClickListener(v -> {
+            int next = AvatarView.cycleStyle(svc);
+            if (avatarView != null) avatarView.setStyle(next);
+            applyAvatarStyle();
+            toast("悬浮球形象：" + AvatarView.styleName(next));
+        });
+        padBar.addView(avatarSwitchBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         answerToggleBtn = Ui.single(Ui.text(svc, "对话 ▾", 11, Ui.MUTED));
         answerToggleBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
         answerToggleBtn.setOnClickListener(v -> setAnswerVisible(!answerVisible));
@@ -636,11 +659,11 @@ final class Bubble implements ChatHub.Listener {
 
         LinearLayout inputRow = new LinearLayout(svc);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        // One-tap screenshot button: tap = attach screenshot, long-press = screenshot & send immediately
-        shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "一键截屏", Ui.MUTED);
-        shotBtn.setOnClickListener(v -> captureScreenToComposer(false));
+        // Screenshot button: tap = drag-to-crop region (or full screen), long-press = instant full-screen capture & send
+        shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "框选截屏", Ui.MUTED);
+        shotBtn.setOnClickListener(v -> startCropScreenshot());
         shotBtn.setOnLongClickListener(v -> {
-            captureScreenToComposer(true);
+            captureScreenToComposer(true, null);
             return true;
         });
         inputRow.addView(shotBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
@@ -678,9 +701,9 @@ final class Bubble implements ChatHub.Listener {
             return false;
         });
         input.setOnFocusChangeListener((v, has) -> {
-            if (has && padMode() && !hasHardwareKeyboard() && lastKeyboard[keyboardSlot()] > 0) {
-                keyboardDue = SystemClock.uptimeMillis() + 900;
-                fitKeyboard();
+            if (has && padMode() && !hasHardwareKeyboard() && panel != null && !pickingModel) {
+                // Immediately hide the answer card BEFORE soft keyboard animates up so input is never squished!
+                panel.setVisibility(View.GONE);
             }
             refit();
             updatePaste();
@@ -974,16 +997,19 @@ final class Bubble implements ChatHub.Listener {
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
-            // Gemini-style single bottom-right overlay: transparent container, WRAP_CONTENT height,
-            // native SOFT_INPUT_ADJUST_RESIZE so it sits cleanly right above the soft keyboard without double-lifting.
+            // Gemini-style single bottom-right frosted glass overlay with native SOFT_INPUT_ADJUST_RESIZE.
             lp.width = Math.min(dp(400), Math.max(dp(300), usable.width() * 40 / 100));
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
             lp.x = dp(18);
             lp.y = dp(14);
+            int blurFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && wm.isCrossWindowBlurEnabled() && !passThrough)
+                    ? WindowManager.LayoutParams.FLAG_BLUR_BEHIND : 0;
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                    | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
+                    | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0)
+                    | blurFlag;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(dp(22));
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
         }
@@ -1058,8 +1084,13 @@ final class Bubble implements ChatHub.Listener {
             stack.setOrientation(LinearLayout.VERTICAL);
             stack.setGravity(Gravity.END);
 
-            int cardH = Math.min(dp(340), Math.max(dp(220), usable().height() * 46 / 100));
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH);
+            int cardH = Math.min(dp(340), Math.max(dp(200), usable().height() * 44 / 100));
+            // Frosted glass styling for both answer card and composer
+            panel.setBackground(rounded(0xD612151E, 22, 0x38FFFFFF, 1));
+            composer.setBackground(rounded(0xDD141824, 24, 0x40FFFFFF, 1));
+            composer.setMinimumHeight(dp(92));
+            // Weight=1 on panel ensures Android always compresses the answer card first, never the composer!
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH, 1f);
             cardLp.bottomMargin = dp(8);
             stack.addView(panel, cardLp);
 
@@ -1825,7 +1856,44 @@ final class Bubble implements ChatHub.Listener {
         if (paintSendBtn != null) paintSendBtn.run();
     }
 
-    private void captureScreenToComposer(boolean sendNow) {
+    private void applyAvatarStyle() {
+        if (avatarView == null || face == null) return;
+        boolean custom = avatarView.getStyle() != AvatarView.STYLE_DEFAULT;
+        avatarView.setVisibility(custom ? View.VISIBLE : View.GONE);
+        face.setVisibility(custom ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateGlow(boolean thinking) {
+        if (!padMode() || composer == null) return;
+        if (thinking) {
+            if (glowAnim == null) {
+                glowAnim = ValueAnimator.ofArgb(0xFF60A5FA, 0xFFA78BFA, 0xFFF472B6, 0xFF60A5FA);
+                glowAnim.setDuration(2400);
+                glowAnim.setRepeatCount(ValueAnimator.INFINITE);
+                glowAnim.addUpdateListener(a -> {
+                    int borderCol = (int) a.getAnimatedValue();
+                    composer.setBackground(rounded(0xDD141824, 24, borderCol, 2));
+                });
+            }
+            if (!glowAnim.isStarted()) glowAnim.start();
+        } else {
+            if (glowAnim != null && glowAnim.isStarted()) glowAnim.cancel();
+            composer.setBackground(rounded(0xDD141824, 24, 0x40FFFFFF, 1));
+        }
+    }
+
+    private void startCropScreenshot() {
+        setPassThrough(true);
+        new CropOverlay(svc, wm, (rect, cancelled) -> {
+            if (cancelled) {
+                setPassThrough(false);
+                return;
+            }
+            captureScreenToComposer(false, rect);
+        }).show();
+    }
+
+    private void captureScreenToComposer(boolean sendNow, Rect cropRect) {
         setPassThrough(true);
         root.postDelayed(() -> {
             svc.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, svc.getMainExecutor(),
@@ -1841,11 +1909,24 @@ final class Bubble implements ChatHub.Listener {
                             } catch (Exception ignored) {
                             }
                             setPassThrough(false);
-                            final android.graphics.Bitmap bmp = copy;
-                            if (bmp == null) {
+                            if (copy == null) {
                                 toast("截屏失败");
                                 return;
                             }
+                            android.graphics.Bitmap finalBmp = copy;
+                            if (cropRect != null) {
+                                int x = Math.max(0, Math.min(copy.getWidth() - 1, cropRect.left));
+                                int y = Math.max(0, Math.min(copy.getHeight() - 1, cropRect.top));
+                                int w = Math.max(1, Math.min(copy.getWidth() - x, cropRect.width()));
+                                int h = Math.max(1, Math.min(copy.getHeight() - y, cropRect.height()));
+                                try {
+                                    finalBmp = android.graphics.Bitmap.createBitmap(copy, x, y, w, h);
+                                    if (finalBmp != copy) copy.recycle();
+                                } catch (Exception ignored) {
+                                    finalBmp = copy;
+                                }
+                            }
+                            final android.graphics.Bitmap bmp = finalBmp;
                             new Thread(() -> {
                                 try {
                                     String id = Attachments.importBitmap(svc, bmp, "screen.jpg");
@@ -1859,7 +1940,7 @@ final class Bubble implements ChatHub.Listener {
                                             }
                                             send();
                                         } else {
-                                            toast("已捕获屏幕到输入框");
+                                            toast(cropRect != null ? "已框选截屏到输入框" : "已捕获屏幕到输入框");
                                         }
                                     });
                                 } catch (Exception e) {
@@ -1909,6 +1990,7 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         sentAt = SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
+        turnStartedAt = sentAt;
         String err = pendingAttachments.isEmpty()
                 ? hub.send(sessions.current, text)
                 : hub.send(sessions.current, text, new java.util.ArrayList<>(pendingAttachments), new java.util.ArrayList<>());
@@ -2751,6 +2833,8 @@ final class Bubble implements ChatHub.Listener {
         stripText.setText(!ses.status.isEmpty() ? ses.status
                 : svc.getString(ses.running ? R.string.bubble_working : R.string.bubble_using_phone));
         if (log != null) log.setLive(ses.running);
+        if (avatarView != null) avatarView.setThinking(ses.running || controlling);
+        updateGlow(ses.running || controlling);
     }
 
     /** Open this chat in the app (with what's typed so far); attach: straight to the attachment sheet. */
@@ -4028,6 +4112,10 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void openPicture(String id) {
+        if (Attachments.isImage(id)) {
+            ImageViewerActivity.open(svc, id);
+            return;
+        }
         collapse();
         android.net.Uri u = FilesProvider.attachmentUri(id);
         try {
@@ -4144,6 +4232,16 @@ final class Bubble implements ChatHub.Listener {
         }
         copyOnLongPress(v, text);
         messages.addView(v, p);
+        if (kind == Kind.REPLY && turnStartedAt > 0) {
+            long ms = SystemClock.uptimeMillis() - turnStartedAt;
+            if (ms > 100 && ms < 600_000) {
+                TextView dur = Ui.monoText(svc, String.format(java.util.Locale.ROOT, "⏱ %.1fs", ms / 1000.0), 11, Ui.MUTED);
+                dur.setPaddingRelative(dp(6), dp(2), 0, 0);
+                messages.addView(dur, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            turnStartedAt = 0;
+        }
         followEnd(); // (the oldest ones go then: removed above a reader, they moved the text being read)
     }
 

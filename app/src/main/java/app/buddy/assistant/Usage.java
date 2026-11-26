@@ -79,6 +79,7 @@ final class Usage {
     static boolean parseAgyOutput(Context c, String stdout) {
         if (stdout == null || stdout.isEmpty()) return false;
         int g5 = -1, gw = -1, c5 = -1, cw = -1;
+        long g5r = 0, gwr = 0, c5r = 0, cwr = 0;
         long fiveReset = 0, weekReset = 0;
         int min5 = 101, minW = 101;
         for (String line : stdout.split("\n")) {
@@ -102,10 +103,10 @@ final class Usage {
             boolean isWeek = kind.contains("Week");
             boolean isGemini = group.toLowerCase(java.util.Locale.ROOT).contains("gemini");
             if (isFive) {
-                if (isGemini) g5 = rem; else c5 = rem;
+                if (isGemini) { g5 = rem; g5r = resetMs; } else { c5 = rem; c5r = resetMs; }
                 if (rem < min5) { min5 = rem; fiveReset = resetMs; }
             } else if (isWeek) {
-                if (isGemini) gw = rem; else cw = rem;
+                if (isGemini) { gw = rem; gwr = resetMs; } else { cw = rem; cwr = resetMs; }
                 if (rem < minW) { minW = rem; weekReset = resetMs; }
             }
         }
@@ -113,10 +114,10 @@ final class Usage {
         SharedPreferences.Editor e = sp(c, "agy").edit()
                 .putString("email", acctEmail("agy"))
                 .putLong("at", System.currentTimeMillis());
-        if (g5 >= 0) e.putInt("gemini_5h", g5);
-        if (gw >= 0) e.putInt("gemini_week", gw);
-        if (c5 >= 0) e.putInt("claude_5h", c5);
-        if (cw >= 0) e.putInt("claude_week", cw);
+        if (g5 >= 0) e.putInt("gemini_5h", g5).putLong("gemini_5h_reset", g5r);
+        if (gw >= 0) e.putInt("gemini_week", gw).putLong("gemini_week_reset", gwr);
+        if (c5 >= 0) e.putInt("claude_5h", c5).putLong("claude_5h_reset", c5r);
+        if (cw >= 0) e.putInt("claude_week", cw).putLong("claude_week_reset", cwr);
         if (min5 <= 100) e.putInt(FIVE, Math.max(0, 100 - min5)).putLong(FIVE + "_reset", fiveReset);
         if (minW <= 100) e.putInt(WEEK, Math.max(0, 100 - minW)).putLong(WEEK + "_reset", weekReset);
         e.apply();
@@ -173,6 +174,36 @@ final class Usage {
             sb.append("周 ").append(Math.max(0, 100 - p.getInt(WEEK, 0))).append("%");
         }
         return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    /** Detailed multi-line quota + exact reset times when the user taps the quota pill. */
+    static String detailText(Context c, String agent) {
+        if (!reports(agent)) return null;
+        SharedPreferences p = sp(c, agent);
+        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return "正在获取最新额度…";
+        if ("agy".equals(agent)) {
+            int g5 = p.getInt("gemini_5h", -1), gw = p.getInt("gemini_week", -1);
+            int c5 = p.getInt("claude_5h", -1), cw = p.getInt("claude_week", -1);
+            long g5r = p.getLong("gemini_5h_reset", 0), gwr = p.getLong("gemini_week_reset", 0);
+            long c5r = p.getLong("claude_5h_reset", 0), cwr = p.getLong("claude_week_reset", 0);
+            StringBuilder sb = new StringBuilder();
+            if (g5 >= 0 || gw >= 0) {
+                sb.append("Gemini  5h: ").append(g5 >= 0 ? g5 + "%" : "-");
+                if (g5r > 0) sb.append(" (").append(when(c, g5r)).append("重置)");
+                sb.append(" · 周: ").append(gw >= 0 ? gw + "%" : "-");
+                if (gwr > 0) sb.append(" (").append(when(c, gwr)).append(")");
+            }
+            if (c5 >= 0 || cw >= 0) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("Claude  5h: ").append(c5 >= 0 ? c5 + "%" : "-");
+                if (c5r > 0) sb.append(" (").append(when(c, c5r)).append("重置)");
+                sb.append(" · 周: ").append(cw >= 0 ? cw + "%" : "-");
+                if (cwr > 0) sb.append(" (").append(when(c, cwr)).append(")");
+            }
+            return sb.length() > 0 ? sb.toString() : "正在刷新额度…";
+        }
+        String l = line(c, agent);
+        return l != null ? l : "暂无额度记录";
     }
 
     /** "5-hour 62% · resets 16:40 / weekly 30% · resets Fri 09:00" for the signed-in account, or null when not known. */

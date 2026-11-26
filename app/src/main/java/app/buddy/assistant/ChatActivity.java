@@ -3300,6 +3300,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private void openAttachment(String id) {
+        if (Attachments.isImage(id)) {
+            ImageViewerActivity.open(this, id);
+            return;
+        }
         android.net.Uri u = FilesProvider.attachmentUri(id);
         android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW)
                 .setDataAndType(u, getContentResolver().getType(u))
