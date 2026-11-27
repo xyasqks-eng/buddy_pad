@@ -641,6 +641,13 @@
     <string name="sidebar_schedules">Scheduled</string>
     <string name="sidebar_rules">Rules</string>
     <string name="sidebar_settings">Settings</string>
+    <string name="code_copy">Copy code</string>
+    <string name="code_copied">Code copied</string>
+    <string name="code_save">Save code</string>
+    <string name="code_saved_to">Saved to %1$s</string>
+    <string name="code_save_failed">Could not save file</string>
+    <string name="code_expand">Expand code</string>
+    <string name="code_toggle_wrap">Toggle line wrap</string>
     <string name="effort_quick_low">Toggle speed / max effort</string>
     <string name="effort_reset">Reset effort</string>
     <!-- "Auto" is the first effort option below it; "Higher" means the higher options. -->

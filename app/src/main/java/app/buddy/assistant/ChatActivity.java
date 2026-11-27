@@ -3731,24 +3731,35 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 java.util.List<String[]> parts = Ui.tableParts(text);
                 if (parts.size() == 1 && "text".equals(parts.get(0)[0])) {
                     v = replyText(text);
-                } else { // a reply with tables: its text and its tables, one under the other
+                } else { // a reply with code blocks and/or tables, one under the other
                     LinearLayout col = column(this);
                     for (String[] part : parts) {
-                        // a long press on a table copies it whole (as the agent wrote it); its text isn't selectable
-                        // cell by cell, which would only ever copy one cell
-                        View pv = "table".equals(part[0]) ? Ui.tableView(this, part[1], null, cell -> {
-                            CharSequence shown = cell.getText();
-                            if (shown.toString().matches("(?s).*(://|www\\.|@).*")) links(cell);
-                            if (shown instanceof android.text.Spanned && ((android.text.Spanned) shown)
-                                    .getSpans(0, shown.length(), Ui.LinkSpan.class).length > 0) {
-                                cell.setLinkTextColor(ACCENT_TEXT);
-                                cell.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-                            }
-                            copyOnLongPress(cell, part[1]);
-                        }) : replyText(part[1]);
-                        LinearLayout.LayoutParams pp = "table".equals(part[0]) ? wrap() : full();
+                        boolean table = "table".equals(part[0]);
+                        boolean code = "code".equals(part[0]);
+                        View pv;
+                        if (code) {
+                            final String codeStr = part[1];
+                            final String lang = part.length > 2 ? part[2] : "";
+                            pv = Ui.codeBlockView(this, codeStr, lang, true, false, () -> showCodeDialog(codeStr, lang));
+                        } else if (table) {
+                            // a long press on a table copies it whole (as the agent wrote it); its text isn't selectable
+                            // cell by cell, which would only ever copy one cell
+                            pv = Ui.tableView(this, part[1], null, cell -> {
+                                CharSequence shown = cell.getText();
+                                if (shown.toString().matches("(?s).*(://|www\\.|@).*")) links(cell);
+                                if (shown instanceof android.text.Spanned && ((android.text.Spanned) shown)
+                                        .getSpans(0, shown.length(), Ui.LinkSpan.class).length > 0) {
+                                    cell.setLinkTextColor(ACCENT_TEXT);
+                                    cell.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+                                }
+                                copyOnLongPress(cell, part[1]);
+                            });
+                        } else {
+                            pv = replyText(part[1]);
+                        }
+                        LinearLayout.LayoutParams pp = table ? wrap() : full();
                         if (col.getChildCount() > 0) pp.topMargin = dp(this, 10);
-                        if ("table".equals(part[0])) pp.setMarginStart(dp(this, 4));
+                        if (table) pp.setMarginStart(dp(this, 4));
                         col.addView(pv, pp);
                     }
                     v = col;
@@ -3851,6 +3862,42 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         tv.setLineSpacing(0, 1.25f);
         tv.setPaddingRelative(dp(this, 4), dp(this, 2), dp(this, 4), dp(this, 2));
         return tv;
+    }
+
+    /** Expanded modal viewer for a code block: large selectable view + quick copy button. */
+    private void showCodeDialog(String code, String lang) {
+        LinearLayout c = column(this);
+        LinearLayout head = row(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        String label = (lang == null || lang.trim().isEmpty()) ? "code" : lang.trim();
+        head.addView(title(this, label, 16), weight1());
+        Button copyBtn = button(this, getString(R.string.code_copy), true);
+        copyBtn.setMinHeight(dp(this, 36));
+        copyBtn.setMinimumHeight(dp(this, 36));
+        copyBtn.setOnClickListener(v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Buddy code", code));
+            Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show();
+        });
+        head.addView(copyBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 36)));
+        c.addView(head, full());
+
+        ScrollView sv = new ScrollView(this);
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setFillViewport(true);
+        TextView tv = monoText(this, code, 13, TEXT);
+        tv.setLineSpacing(0, 1.4f);
+        tv.setTextIsSelectable(true);
+        tv.setPaddingRelative(dp(this, 12), dp(this, 12), dp(this, 12), dp(this, 12));
+        hsv.addView(tv, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sv.addView(hsv);
+        sv.setBackground(outlined(this, BG, 12, OUTLINE, 1));
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Math.min(dp(this, 480), getResources().getDisplayMetrics().heightPixels * 62 / 100));
+        svp.topMargin = dp(this, 12);
+        c.addView(sv, svp);
+
+        bottomSheet(this, c).show();
     }
 
     /** Web links and email addresses become tappable (selectable text stays selectable). */

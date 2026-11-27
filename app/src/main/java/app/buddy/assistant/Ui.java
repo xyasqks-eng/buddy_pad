@@ -1017,18 +1017,38 @@ final class Ui {
     }
 
     /**
-     * A reply split at its tables, in order: {"text", Markdown} and {"table", its lines}. A table is a heading line, a
-     * |---|---| line under it, and rows; lines inside a fenced code block are never one.
+     * A reply split at its fenced code blocks and tables, in order:
+     * {"text", Markdown}, {"code", codeBody, lang}, and {"table", its lines}.
      */
     static java.util.List<String[]> tableParts(String text) {
         java.util.List<String[]> parts = new java.util.ArrayList<>();
         StringBuilder cur = new StringBuilder();
         String[] lines = text.split("\n", -1);
-        boolean code = false;
         for (int i = 0; i < lines.length; i++) {
             String l = lines[i];
-            if (l.trim().startsWith("```")) code = !code;
-            if (!code && tableLine(l) && i + 1 < lines.length && tableLine(lines[i + 1])
+            String trimmed = l.trim();
+            if (trimmed.startsWith("```")) {
+                int fenceLen = 0;
+                while (fenceLen < trimmed.length() && trimmed.charAt(fenceLen) == '`') fenceLen++;
+                String rest = trimmed.substring(fenceLen).trim();
+                String lang = rest.isEmpty() ? "" : rest.split("\\s+")[0];
+                textPart(parts, cur);
+                StringBuilder codeBuf = new StringBuilder();
+                int j = i + 1;
+                while (j < lines.length) {
+                    String cl = lines[j].trim();
+                    if (cl.length() >= fenceLen && isAllBackticks(cl)) {
+                        break;
+                    }
+                    if (codeBuf.length() > 0) codeBuf.append('\n');
+                    codeBuf.append(lines[j]);
+                    j++;
+                }
+                parts.add(new String[]{"code", codeBuf.toString(), lang});
+                i = j;
+                continue;
+            }
+            if (tableLine(l) && i + 1 < lines.length && tableLine(lines[i + 1])
                     && MD_TABLE_LINE.matcher(lines[i + 1]).matches()) {
                 int j = i + 1;
                 while (j + 1 < lines.length && tableLine(lines[j + 1])) j++;
@@ -1044,6 +1064,218 @@ final class Ui {
         textPart(parts, cur);
         if (parts.isEmpty()) parts.add(new String[]{"text", text});
         return parts;
+    }
+
+    private static boolean isAllBackticks(String s) {
+        if (s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) != '`') return false;
+        return true;
+    }
+
+    /**
+     * Clean bordered code-block card with a top header bar (language + Copy / Save / Expand-or-Wrap icons)
+     * and horizontally scrollable monospace body, working seamlessly in both ChatActivity and floating Bubble.
+     */
+    static View codeBlockView(Context c, String code, String lang, boolean selectable, boolean forceDark, Runnable onExpand) {
+        final boolean dark = forceDark || DARK;
+        final String cleanCode = code == null ? "" : code;
+        final String displayLang = (lang == null || lang.trim().isEmpty()) ? "code" : lang.trim();
+
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(dark ? 0xFF181A20 : 0xFFFAFAFC);
+        cardBg.setCornerRadius(dp(c, 14));
+        cardBg.setStroke(dp(c, 1), dark ? 0x26FFFFFF : 0x1A000000);
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        // Header bar: [lang]          [copy] [download] [expand/wrap]
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(dark ? 0xFF21242C : 0xFFF3F4F7);
+        header.setPaddingRelative(dp(c, 14), dp(c, 3), dp(c, 6), dp(c, 3));
+
+        TextView langTv = new TextView(c);
+        langTv.setText(displayLang);
+        langTv.setTextColor(dark ? 0xFF9EA4B2 : MUTED);
+        langTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        langTv.setTypeface(sans(c, 500));
+        langTv.setSingleLine(true);
+        header.addView(langTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        final int iconTint = dark ? 0xFFB8BECB : 0xFF5A6070;
+
+        final ImageButton copyBtn = codeHeaderBtn(c, R.drawable.ms_content_copy,
+                c.getString(R.string.code_copy), iconTint);
+        final Runnable resetCopy = () -> {
+            copyBtn.setImageResource(R.drawable.ms_content_copy);
+            copyBtn.setImageTintList(ColorStateList.valueOf(iconTint));
+        };
+        final Runnable doCopy = () -> {
+            android.content.ClipboardManager cm = c.getSystemService(android.content.ClipboardManager.class);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Buddy code", cleanCode));
+            copyBtn.setImageResource(R.drawable.ms_check);
+            copyBtn.setImageTintList(ColorStateList.valueOf(OK));
+            android.widget.Toast.makeText(c, R.string.code_copied, android.widget.Toast.LENGTH_SHORT).show();
+            copyBtn.removeCallbacks(resetCopy);
+            copyBtn.postDelayed(resetCopy, 1600);
+        };
+        copyBtn.setOnClickListener(v -> doCopy.run());
+        header.addView(copyBtn, new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34)));
+
+        final ImageButton dlBtn = codeHeaderBtn(c, R.drawable.ms_download,
+                c.getString(R.string.code_save), iconTint);
+        final Runnable resetDl = () -> {
+            dlBtn.setImageResource(R.drawable.ms_download);
+            dlBtn.setImageTintList(ColorStateList.valueOf(iconTint));
+        };
+        dlBtn.setOnClickListener(v -> {
+            String saved = saveCodeSnippet(c, cleanCode, displayLang);
+            if (saved != null) {
+                dlBtn.setImageResource(R.drawable.ms_check);
+                dlBtn.setImageTintList(ColorStateList.valueOf(OK));
+                android.widget.Toast.makeText(c, c.getString(R.string.code_saved_to, saved), android.widget.Toast.LENGTH_SHORT).show();
+                dlBtn.removeCallbacks(resetDl);
+                dlBtn.postDelayed(resetDl, 1600);
+            } else {
+                android.widget.Toast.makeText(c, R.string.code_save_failed, android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        header.addView(dlBtn, new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34)));
+
+        final ImageButton expBtn = codeHeaderBtn(c, R.drawable.ms_open_in_full,
+                c.getString(onExpand != null ? R.string.code_expand : R.string.code_toggle_wrap), iconTint);
+        header.addView(expBtn, new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34)));
+
+        card.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View sep = new View(c);
+        sep.setBackgroundColor(dark ? 0x1AFFFFFF : 0x14000000);
+        card.addView(sep, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1))));
+
+        final FrameLayout bodySlot = new FrameLayout(c);
+        final TextView codeTv = new TextView(c);
+        codeTv.setText(cleanCode);
+        codeTv.setTextColor(dark ? 0xFFE8ECF4 : 0xFF1F2328);
+        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        codeTv.setTypeface(mono(c, 400));
+        codeTv.setLineSpacing(0, 1.38f);
+        codeTv.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 14));
+        if (selectable) {
+            codeTv.setTextIsSelectable(true);
+        } else {
+            codeTv.setOnLongClickListener(v -> {
+                doCopy.run();
+                return true;
+            });
+        }
+
+        final android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(c);
+        hsv.setHorizontalScrollBarEnabled(true);
+        hsv.setFillViewport(true);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsv.addView(codeTv, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bodySlot.addView(hsv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        card.addView(bodySlot, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (onExpand != null) {
+            expBtn.setOnClickListener(v -> onExpand.run());
+        } else {
+            final boolean[] wrapped = {false};
+            expBtn.setOnClickListener(v -> {
+                wrapped[0] = !wrapped[0];
+                if (codeTv.getParent() != null) ((ViewGroup) codeTv.getParent()).removeView(codeTv);
+                bodySlot.removeAllViews();
+                if (wrapped[0]) {
+                    codeTv.setHorizontallyScrolling(false);
+                    bodySlot.addView(codeTv, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+                    expBtn.setImageTintList(ColorStateList.valueOf(ACCENT));
+                } else {
+                    codeTv.setHorizontallyScrolling(true);
+                    hsv.removeAllViews();
+                    hsv.addView(codeTv, new ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    bodySlot.addView(hsv, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+                    expBtn.setImageTintList(ColorStateList.valueOf(iconTint));
+                }
+            });
+        }
+        return card;
+    }
+
+    private static ImageButton codeHeaderBtn(Context c, int iconRes, String desc, int tint) {
+        ImageButton b = new ImageButton(c);
+        b.setImageResource(iconRes);
+        b.setImageTintList(ColorStateList.valueOf(tint));
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
+        b.setBackgroundResource(ripple(c, true));
+        b.setContentDescription(desc);
+        b.setFocusable(false);
+        return b;
+    }
+
+    private static String saveCodeSnippet(Context c, String code, String lang) {
+        try {
+            String ext = codeExtension(lang);
+            String stamp = new java.text.SimpleDateFormat("MMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+            String safeLang = lang.replaceAll("[^a-zA-Z0-9_-]", "");
+            if (safeLang.isEmpty()) safeLang = "code";
+            String name = safeLang + "_" + stamp + "." + ext;
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+            cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
+            cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Buddy");
+            android.net.Uri uri = c.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) return null;
+            try (java.io.OutputStream out = c.getContentResolver().openOutputStream(uri)) {
+                if (out == null) return null;
+                out.write(code.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return "Download/Buddy/" + name;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String codeExtension(String lang) {
+        if (lang == null) return "txt";
+        switch (lang.toLowerCase(java.util.Locale.ROOT)) {
+            case "bash":
+            case "sh":
+            case "zsh":
+            case "shell": return "sh";
+            case "python":
+            case "py": return "py";
+            case "java": return "java";
+            case "kotlin":
+            case "kt": return "kt";
+            case "javascript":
+            case "js": return "js";
+            case "typescript":
+            case "ts": return "ts";
+            case "json": return "json";
+            case "xml": return "xml";
+            case "html": return "html";
+            case "css": return "css";
+            case "c": return "c";
+            case "cpp":
+            case "c++": return "cpp";
+            case "yaml":
+            case "yml": return "yml";
+            case "md":
+            case "markdown": return "md";
+            case "sql": return "sql";
+            default: return "txt";
+        }
     }
 
     private static void textPart(java.util.List<String[]> parts, StringBuilder cur) {

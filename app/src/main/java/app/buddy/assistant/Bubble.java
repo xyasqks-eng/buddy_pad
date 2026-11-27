@@ -4345,16 +4345,26 @@ final class Bubble implements ChatHub.Listener {
                 java.util.List<String[]> parts = Ui.tableParts(text);
                 if (parts.size() == 1 && "text".equals(parts.get(0)[0])) {
                     v = replyText(text);
-                } else { // a reply with tables: its text and its tables, one under the other
+                    copyOnLongPress(v, text);
+                } else { // a reply with code blocks and/or tables, one under the other
                     LinearLayout col = new LinearLayout(svc);
                     col.setOrientation(LinearLayout.VERTICAL);
                     for (String[] part : parts) {
                         boolean table = "table".equals(part[0]);
-                        View pv = table ? Ui.tableView(svc, part[1], this::collapse, cell -> {
-                            Ui.linkifyForService(cell, this::collapse);
-                            copyOnLongPress(cell, text);
-                        }) : replyText(part[1]);
-                        if (!table) copyOnLongPress(pv, text); // every part copies the whole reply, as one without tables does
+                        boolean code = "code".equals(part[0]);
+                        View pv;
+                        if (code) {
+                            String lang = part.length > 2 ? part[2] : "";
+                            pv = Ui.codeBlockView(svc, part[1], lang, false, padMode(), null);
+                        } else if (table) {
+                            pv = Ui.tableView(svc, part[1], this::collapse, cell -> {
+                                Ui.linkifyForService(cell, this::collapse);
+                                copyOnLongPress(cell, text);
+                            });
+                        } else {
+                            pv = replyText(part[1]);
+                            copyOnLongPress(pv, text);
+                        }
                         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(table
                                 ? LinearLayout.LayoutParams.WRAP_CONTENT : LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -4364,7 +4374,6 @@ final class Bubble implements ChatHub.Listener {
                     }
                     v = col;
                 }
-                copyOnLongPress(v, text); // a long press copies the reply, as before the icon below
                 // the same small icon as under a reply in the app's chat: copies all of it, as the agent wrote it
                 LinearLayout whole = new LinearLayout(svc);
                 whole.setOrientation(LinearLayout.VERTICAL);
@@ -4407,7 +4416,7 @@ final class Bubble implements ChatHub.Listener {
                 v = r;
             }
         }
-        copyOnLongPress(v, text);
+        if (kind != Kind.BUDDY) copyOnLongPress(v, text);
         messages.addView(v, p);
         if (kind == Kind.BUDDY && turnStartedAt > 0) {
             long ms = SystemClock.uptimeMillis() - turnStartedAt;
