@@ -1280,6 +1280,8 @@
     <string name="setup_settings_subtitle">Buddy runs Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot or Pi inside the app, on your own subscription (or OpenCode\'s free models and Antigravity\'s free plan).</string>
     <string name="settings_agents">Agents and models</string>
     <string name="settings_agents_sub">What new chats use, what’s connected, adding a plan, key or model, GitHub, download server</string>
+    <string name="settings_usage">Usage and tokens</string>
+    <string name="settings_usage_sub">Daily and total token activity heatmap, insights, models and live quota</string>
     <string name="settings_bubble">Bubble and chat</string>
     <string name="settings_bubble_sub">Show the bubble, what a tap on it does, the panel\'s size</string>
     <string name="settings_voice_sub">Voice input and output, languages, live voice, reading replies aloud</string>

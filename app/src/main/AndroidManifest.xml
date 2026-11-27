@@ -195,6 +195,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".TokenUsageActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".PhoneToolActivity"
             android:exported="false"
             android:excludeFromRecents="true"
