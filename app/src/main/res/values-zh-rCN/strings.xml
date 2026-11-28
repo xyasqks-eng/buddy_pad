@@ -2163,6 +2163,17 @@
     <string name="chat_menu_unarchive">取消归档</string>
     <string name="chat_archived">已归档。它在列表底部。</string>
     <string name="chat_archived_scheduled">已归档。它的计划任务仍会运行。</string>
+    <string name="chat_menu_more">对话操作</string>
+    <string name="chat_pinned">已置顶</string>
+    <string name="chat_unpinned">已取消置顶</string>
+    <string name="chat_unarchived">已取消归档</string>
+    <string name="sidebar_archived_empty">暂无已归档对话</string>
+    <string name="settings_archived">已归档的对话</string>
+    <string name="settings_archived_sub">查看、取消归档或删除已归档的对话</string>
+    <string name="settings_archived_count_sub">共 %1$d 个已归档对话 · 查看、恢复或删除</string>
+    <string name="settings_archived_empty_hint">在侧边栏长按任意对话，或轻点对话右侧的 ⋮ 即可归档。归档后的对话会保存在这里，不占主列表空间。</string>
+    <string name="settings_archived_unarchive_all">全部取消归档 (%1$d)</string>
+    <string name="settings_archived_unarchive_all_done">已将全部归档对话恢复到列表</string>
     <string name="chat_rename_title">重命名聊天</string>
     <string name="chat_rename_hint">留空：使用第一条消息</string>
     <string name="chat_rename_save">保存</string>

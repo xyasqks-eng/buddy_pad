@@ -213,6 +213,9 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             case "agents":
                 agentSection();
                 break;
+            case "archived":
+                archivedSection();
+                break;
             case "bubble":
                 bubbleSection();
                 break;
@@ -247,6 +250,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         return new Object[][]{
                 {"agents", R.drawable.ms_auto_awesome, R.string.settings_agents, R.string.settings_agents_sub},
                 {"usage", R.drawable.ms_speed, R.string.settings_usage, R.string.settings_usage_sub},
+                {"archived", R.drawable.ms_archive, R.string.settings_archived, R.string.settings_archived_sub},
                 {"bubble", R.drawable.ms_chat_bubble, R.string.settings_bubble, R.string.settings_bubble_sub},
                 {"voice", R.drawable.ms_mic, R.string.setup_voice, R.string.settings_voice_sub},
                 {"safety", R.drawable.ms_shield_person, R.string.settings_safety, R.string.settings_safety_sub},
@@ -274,6 +278,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         head.addView(sub);
         list.addView(head, full());
         setupSection();
+        int archivedCount = archivedChats().size();
         LinearLayout m = card();
         boolean first = true;
         for (Object[] p : pages()) {
@@ -292,7 +297,10 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
             t.addView(title(this, getString((Integer) p[2]), 16));
-            TextView what = text(this, getString((Integer) p[3]), 13, MUTED);
+            String subText = ("archived".equals(id) && archivedCount > 0)
+                    ? getString(R.string.settings_archived_count_sub, archivedCount)
+                    : getString((Integer) p[3]);
+            TextView what = text(this, subText, 13, MUTED);
             what.setMaxLines(2);
             what.setEllipsize(android.text.TextUtils.TruncateAt.END);
             what.setPaddingRelative(0, dp(this, 2), 0, 0);
@@ -1950,6 +1958,103 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         LinearLayout.LayoutParams p = full();
         p.topMargin = dp(this, dpv);
         return p;
+    }
+
+    private java.util.List<Sessions.Session> archivedChats() {
+        java.util.List<Sessions.Session> out = new java.util.ArrayList<>();
+        for (Sessions.Session s : ChatHub.get(this).sessions.all) {
+            if (s.parent.isEmpty() && s.archived) out.add(s);
+        }
+        java.util.Collections.sort(out, (a, b) -> Long.compare(b.updated, a.updated));
+        return out;
+    }
+
+    /** Archived chats manager: browse, open, unarchive or delete archived conversations. */
+    private void archivedSection() {
+        final ChatHub hub = ChatHub.get(this);
+        final java.util.List<Sessions.Session> archived = archivedChats();
+        if (archived.isEmpty()) {
+            LinearLayout c = card();
+            c.setPaddingRelative(dp(this, 20), dp(this, 20), dp(this, 20), dp(this, 20));
+            c.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView iv = icon(this, R.drawable.ms_archive, MUTED, 28);
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(this, 28), dp(this, 28));
+            ip.bottomMargin = dp(this, 10);
+            c.addView(iv, ip);
+            c.addView(title(this, getString(R.string.sidebar_archived_empty), 16));
+            TextView body = text(this, getString(R.string.settings_archived_empty_hint), 13, MUTED);
+            body.setGravity(Gravity.CENTER);
+            body.setPaddingRelative(0, dp(this, 6), 0, 0);
+            c.addView(body);
+            addCard(c);
+            return;
+        }
+        list.addView(sectionLabel(this, getString(R.string.main_section_archived, archived.size())));
+        LinearLayout m = card();
+        boolean first = true;
+        for (final Sessions.Session s : archived) {
+            if (!first) m.addView(divider(), lineParams());
+            first = false;
+            LinearLayout r = row(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPaddingRelative(dp(this, 16), dp(this, 12), dp(this, 10), dp(this, 12));
+            r.setBackgroundResource(ripple(this, false));
+
+            FrameLayout ic = new FrameLayout(this);
+            ic.setBackground(rounded(this, CARD2, 10));
+            ic.addView(icon(this, R.drawable.ms_archive, MUTED, 20),
+                    new FrameLayout.LayoutParams(dp(this, 20), dp(this, 20), Gravity.CENTER));
+            r.addView(ic, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
+
+            LinearLayout col = column(this);
+            col.setPaddingRelative(dp(this, 12), 0, dp(this, 8), 0);
+            col.addView(single(title(this, s.label(), 15)));
+            CharSequence rel = android.text.format.DateUtils.getRelativeTimeSpanString(
+                    s.updated, System.currentTimeMillis(),
+                    android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                    android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE);
+            TextView meta = single(text(this, s.brainName() + " · " + rel, 12, MUTED));
+            meta.setPaddingRelative(0, dp(this, 2), 0, 0);
+            col.addView(meta);
+            r.addView(col, weight1());
+
+            TextView unarch = text(this, getString(R.string.chat_menu_unarchive), 12, ACCENT_TEXT);
+            unarch.setTypeface(sans(this, 500));
+            unarch.setPaddingRelative(dp(this, 10), dp(this, 6), dp(this, 10), dp(this, 6));
+            unarch.setBackground(outlined(this, CARD2, 16, OUTLINE, 1));
+            unarch.setOnClickListener(v -> {
+                hub.setArchived(s, false);
+                Toast.makeText(this, R.string.chat_unarchived, Toast.LENGTH_SHORT).show();
+                render();
+            });
+            r.addView(unarch);
+
+            android.widget.ImageButton del = iconButton(this, R.drawable.ms_delete, getString(R.string.main_delete_action), ERR);
+            del.setBackgroundResource(ripple(this, true));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36));
+            dlp.setMarginStart(dp(this, 4));
+            del.setOnClickListener(v -> confirmSheet(this, getString(R.string.main_delete_title),
+                    s.label(), getString(R.string.main_delete_action), true, () -> {
+                        hub.delete(s);
+                        render();
+                    }));
+            r.addView(del, dlp);
+
+            r.setOnClickListener(v -> startActivity(new Intent(this, ChatActivity.class).putExtra("id", s.id)));
+            m.addView(r, full());
+        }
+        addCard(m);
+        if (archived.size() >= 2) {
+            Button allBtn = button(this, getString(R.string.settings_archived_unarchive_all, archived.size()), false);
+            LinearLayout.LayoutParams bp = full();
+            bp.setMargins(dp(this, 16), dp(this, 14), dp(this, 16), 0);
+            allBtn.setOnClickListener(v -> {
+                for (Sessions.Session s : archived) hub.setArchived(s, false);
+                Toast.makeText(this, R.string.settings_archived_unarchive_all_done, Toast.LENGTH_SHORT).show();
+                render();
+            });
+            list.addView(allBtn, bp);
+        }
     }
 
     /** Chats with messages but no conversation folder in Buddy's Linux: they ran in Termux. */

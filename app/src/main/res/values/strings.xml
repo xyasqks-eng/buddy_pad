@@ -2432,6 +2432,17 @@
     <string name="chat_menu_unarchive">Unarchive</string>
     <string name="chat_archived">Archived. It\'s at the bottom of the list.</string>
     <string name="chat_archived_scheduled">Archived. Its scheduled tasks still run.</string>
+    <string name="chat_menu_more">Chat actions</string>
+    <string name="chat_pinned">Pinned to top</string>
+    <string name="chat_unpinned">Unpinned</string>
+    <string name="chat_unarchived">Moved back to chats</string>
+    <string name="sidebar_archived_empty">No archived chats</string>
+    <string name="settings_archived">Archived chats</string>
+    <string name="settings_archived_sub">View, restore or delete archived chats</string>
+    <string name="settings_archived_count_sub">%1$d archived · view, restore or delete</string>
+    <string name="settings_archived_empty_hint">Long-press any chat or tap ⋮ in the sidebar to archive it. Archived chats stay here without cluttering your list.</string>
+    <string name="settings_archived_unarchive_all">Unarchive all (%1$d)</string>
+    <string name="settings_archived_unarchive_all_done">Restored all archived chats</string>
     <string name="chat_rename_title">Rename chat</string>
     <string name="chat_rename_hint">Empty: its first message</string>
     <string name="chat_rename_save">Save</string>

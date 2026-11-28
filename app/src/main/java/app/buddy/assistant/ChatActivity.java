@@ -91,6 +91,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private boolean sidebarOpen;
     private View modelChipView;
     private FrameLayout modelOverlay;
+    private FrameLayout chatMenuOverlay;
     private ModelEffortCard modelCard;
 
     @Override
@@ -135,6 +136,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout titles = column(this);
         titles.setPaddingRelative(dp(this, 4), 0, dp(this, 4), 0);
         title = single(title(this, ses.label(), 16));
+        title.setOnClickListener(v -> {
+            if (ses != null && ses.parent.isEmpty()) sidebarChatMenu(ses, title);
+        });
         titles.addView(title);
         // the model chip, then Linux tools: in a row only as wide as its chips, the weight just lets the model chip
         // shrink (its text cut short) when a narrow screen has no room for both
@@ -522,8 +526,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
 
             @Override
-            public void onLongPressChat(Sessions.Session s) {
-                sidebarChatMenu(s);
+            public void onChatMenu(Sessions.Session s, View anchor) {
+                sidebarChatMenu(s, anchor);
             }
 
             @Override
@@ -600,7 +604,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                        if (modelOverlay != null) dismissModelPopup();
+                        if (chatMenuOverlay != null) dismissChatMenu();
+                        else if (modelOverlay != null) dismissModelPopup();
                         else if (!wideMode && sidebarOpen) closeDrawer();
                         else finish();
                     });
@@ -964,6 +969,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private void closeDrawer() {
+        dismissChatMenu();
         if (!sidebarOpen) return;
         sidebarOpen = false;
         applySidebarLayout();
@@ -971,6 +977,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void switchToSession(Sessions.Session next) {
         if (next == null) return;
+        dismissChatMenu();
         dismissModelPopup();
         if (!wideMode) closeDrawer();
         if (next == ses) return;
@@ -1091,34 +1098,144 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         d[0].show();
     }
 
-    private void sidebarChatMenu(final Sessions.Session target) {
-        LinearLayout c = column(this);
-        TextView h = single(title(this, target.label(), 18));
-        h.setPaddingRelative(0, 0, 0, dp(this, 8));
-        c.addView(h);
-        final Dialog[] d = new Dialog[1];
-        c.addView(sidebarMenuRow(getString(R.string.chat_menu_rename), TEXT, () -> {
-            d[0].dismiss();
+    private void sidebarChatMenu(final Sessions.Session target, final View anchor) {
+        if (target == null) return;
+        dismissChatMenu();
+        dismissModelPopup();
+        if (outerFrame == null) return;
+
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (imm != null && input != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(DARK ? 0x33000000 : 0x1A000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> dismissChatMenu());
+
+        LinearLayout card = column(this);
+        card.setBackground(outlined(this, DARK ? 0xFF23252A : CARD, 20, DARK ? 0x26FFFFFF : OUTLINE, 1));
+        card.setElevation(dp(this, 14));
+        card.setClipToOutline(true);
+        card.setPaddingRelative(0, dp(this, 6), 0, dp(this, 6));
+        card.setClickable(true);
+
+        if (!target.archived) {
+            card.addView(floatingMenuRow(R.drawable.ms_push_pin,
+                    getString(target.pinned ? R.string.chat_menu_unpin : R.string.chat_menu_pin), TEXT, () -> {
+                        dismissChatMenu();
+                        boolean nextPin = !target.pinned;
+                        hub.setPinned(target, nextPin);
+                        Toast.makeText(this, nextPin ? R.string.chat_pinned : R.string.chat_unpinned, Toast.LENGTH_SHORT).show();
+                        if (sidebar != null) sidebar.render();
+                    }), full());
+        }
+
+        card.addView(floatingMenuRow(R.drawable.ms_edit, getString(R.string.chat_menu_rename), TEXT, () -> {
+            dismissChatMenu();
             renameChatSheet(target);
         }), full());
-        c.addView(sidebarMenuRow(getString(target.pinned ? R.string.chat_menu_unpin : R.string.chat_menu_pin), TEXT, () -> {
-            d[0].dismiss();
-            hub.setPinned(target, !target.pinned);
-            if (sidebar != null) sidebar.render();
-        }), full());
-        c.addView(sidebarMenuRow(getString(R.string.main_delete_action), ERR, () -> {
-            d[0].dismiss();
+
+        card.addView(floatingMenuRow(R.drawable.ms_archive,
+                getString(target.archived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive), TEXT, () -> {
+                    dismissChatMenu();
+                    boolean nowArchive = !target.archived;
+                    hub.setArchived(target, nowArchive);
+                    if (nowArchive) {
+                        Toast.makeText(this, target.schedule != null || !target.later.isEmpty()
+                                ? R.string.chat_archived_scheduled : R.string.chat_archived, Toast.LENGTH_SHORT).show();
+                        if (target == ses) {
+                            Sessions.Session next = null;
+                            for (Sessions.Session s : hub.sessions.all) {
+                                if (s.parent.isEmpty() && !s.archived) {
+                                    next = s;
+                                    break;
+                                }
+                            }
+                            if (next != null) {
+                                switchToSession(next);
+                            } else {
+                                switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
+                            }
+                        }
+                    } else {
+                        Toast.makeText(this, R.string.chat_unarchived, Toast.LENGTH_SHORT).show();
+                    }
+                    if (sidebar != null) sidebar.render();
+                }), full());
+
+        View div = new View(this);
+        div.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 1));
+        dlp.setMargins(dp(this, 14), dp(this, 4), dp(this, 14), dp(this, 4));
+        card.addView(div, dlp);
+
+        card.addView(floatingMenuRow(R.drawable.ms_delete, getString(R.string.main_delete_action), ERR, () -> {
+            dismissChatMenu();
             confirmSheet(this, getString(R.string.main_delete_title), target.label(), getString(R.string.main_delete_action), true,
                     () -> hub.delete(target));
         }), full());
-        d[0] = bottomSheet(this, c);
-        d[0].show();
+
+        int availW = outerFrame.getWidth() > 0 ? outerFrame.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int availH = outerFrame.getHeight() > 0 ? outerFrame.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        int cardW = Math.min(dp(this, 212), Math.max(dp(this, 180), availW - dp(this, 24)));
+        card.measure(View.MeasureSpec.makeMeasureSpec(cardW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(availH, View.MeasureSpec.AT_MOST));
+        int cardH = card.getMeasuredHeight();
+
+        int startX;
+        int topY;
+        if (anchor != null) {
+            int[] fLoc = new int[2], aLoc = new int[2];
+            outerFrame.getLocationOnScreen(fLoc);
+            anchor.getLocationOnScreen(aLoc);
+            int desiredX = (aLoc[0] - fLoc[0]) + anchor.getWidth() - cardW + dp(this, 24);
+            startX = Math.max(dp(this, 12), Math.min(availW - cardW - dp(this, 12), desiredX));
+            int belowY = (aLoc[1] - fLoc[1]) + anchor.getHeight() + dp(this, 4);
+            topY = (belowY + cardH <= availH - dp(this, 12))
+                    ? belowY
+                    : Math.max(dp(this, 12), (aLoc[1] - fLoc[1]) - cardH - dp(this, 4));
+        } else {
+            startX = dp(this, 16);
+            topY = dp(this, 64);
+        }
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                cardW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        clp.leftMargin = startX;
+        clp.topMargin = topY;
+        scrim.addView(card, clp);
+
+        outerFrame.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        chatMenuOverlay = scrim;
+
+        card.setAlpha(0f);
+        card.setScaleX(0.94f);
+        card.setScaleY(0.94f);
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(130)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
     }
 
-    private View sidebarMenuRow(String label, int color, Runnable onTap) {
-        LinearLayout r = listRow(this);
-        r.setPaddingRelative(dp(this, 4), dp(this, 14), dp(this, 4), dp(this, 14));
-        r.addView(text(this, label, 16, color), weight1());
+    private void dismissChatMenu() {
+        if (chatMenuOverlay != null && outerFrame != null) {
+            outerFrame.removeView(chatMenuOverlay);
+        }
+        chatMenuOverlay = null;
+    }
+
+    private View floatingMenuRow(int iconRes, String label, int color, Runnable onTap) {
+        LinearLayout r = row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(dp(this, 46));
+        r.setPaddingRelative(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
+        r.setBackgroundResource(ripple(this, false));
+        r.addView(icon(this, iconRes, color, 20));
+        TextView tv = text(this, label, 15, color);
+        tv.setSingleLine(true);
+        tv.setPaddingRelative(dp(this, 14), 0, 0, 0);
+        r.addView(tv, weight1());
         r.setOnClickListener(v -> onTap.run());
         return r;
     }
@@ -1232,6 +1349,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Floating two-stage reasoning effort & model switcher card anchored right above the composer chip. */
     private void chooseModel() {
+        dismissChatMenu();
         if (modelOverlay != null) {
             dismissModelPopup();
             return;
@@ -1307,6 +1425,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (chatMenuOverlay != null) {
+            dismissChatMenu();
+            return;
+        }
         if (modelOverlay != null) {
             dismissModelPopup();
             return;
