@@ -63,7 +63,9 @@ final class StepLog {
 
     static void deleteChat(Context c, String chat) {
         current.remove(chat);
-        Linux.deleteTree(dir(c, chat));
+        counts.remove(chat);
+        final File target = dir(c, chat);
+        shots.execute(() -> Linux.deleteTree(target));
     }
 
     /** One action of a chat's run, and a screenshot of how the screen looks right after it. */

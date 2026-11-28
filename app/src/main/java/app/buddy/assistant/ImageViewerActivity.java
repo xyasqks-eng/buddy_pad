@@ -91,7 +91,7 @@ public final class ImageViewerActivity extends Activity {
         private final ScaleGestureDetector scaleDet;
         private final GestureDetector gestDet;
         private final Bitmap bmp;
-        private final boolean alignTop;
+        private final boolean framePaper;
         private final android.graphics.Paint paper = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.RectF paperBounds = new android.graphics.RectF();
         private float baseScale = 1f, minScale = 1f, maxScale = 5f;
@@ -102,10 +102,10 @@ public final class ImageViewerActivity extends Activity {
             this(c, bmp, onSingleTap, false);
         }
 
-        ZoomImageView(Context c, Bitmap bmp, Runnable onSingleTap, boolean alignTop) {
+        ZoomImageView(Context c, Bitmap bmp, Runnable onSingleTap, boolean framePaper) {
             super(c);
             this.bmp = bmp;
-            this.alignTop = alignTop;
+            this.framePaper = framePaper;
             setScaleType(ScaleType.MATRIX);
             setImageBitmap(bmp);
             scaleDet = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -145,19 +145,23 @@ public final class ImageViewerActivity extends Activity {
             return vals[Matrix.MSCALE_X];
         }
 
+        boolean isAtBaseScale() {
+            return currentScale() <= minScale * 1.05f;
+        }
+
         @Override
         protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
             super.onSizeChanged(w, h, oldWidth, oldHeight);
-            if (w > 0 && h > 0) {
-                float sx = (float) getWidth() / bmp.getWidth();
-                float sy = (float) getHeight() / bmp.getHeight();
+            if (w > 0 && h > 0 && bmp != null && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
+                float sx = (float) w / bmp.getWidth();
+                float sy = (float) h / bmp.getHeight();
                 baseScale = Math.min(sx, sy);
                 minScale = baseScale;
                 maxScale = baseScale * 5f;
                 matrix.reset();
                 matrix.postScale(baseScale, baseScale);
-                float dx = (getWidth() - bmp.getWidth() * baseScale) / 2f;
-                float dy = alignTop ? 0f : (getHeight() - bmp.getHeight() * baseScale) / 2f;
+                float dx = (w - bmp.getWidth() * baseScale) / 2f;
+                float dy = (h - bmp.getHeight() * baseScale) / 2f;
                 matrix.postTranslate(dx, dy);
                 setImageMatrix(matrix);
             }
@@ -165,12 +169,12 @@ public final class ImageViewerActivity extends Activity {
 
         @Override
         protected void onDraw(android.graphics.Canvas canvas) {
-            if (alignTop) {
+            if (framePaper && bmp != null) {
                 paperBounds.set(0, 0, bmp.getWidth(), bmp.getHeight());
                 matrix.mapRect(paperBounds);
                 float shadow = Ui.dp(getContext(), 2);
                 paperBounds.offset(0, shadow);
-                paper.setColor(0x1828384d);
+                paper.setColor(Ui.DARK ? 0x33000000 : 0x1828384d);
                 canvas.drawRect(paperBounds, paper);
             }
             super.onDraw(canvas);
@@ -186,7 +190,7 @@ public final class ImageViewerActivity extends Activity {
             else if (tx > 0) dx = -tx;
             else if (tx + sw < getWidth()) dx = getWidth() - (tx + sw);
 
-            if (sh <= getHeight()) dy = (alignTop ? 0f : (getHeight() - sh) / 2f) - ty;
+            if (sh <= getHeight()) dy = (getHeight() - sh) / 2f - ty;
             else if (ty > 0) dy = -ty;
             else if (ty + sh < getHeight()) dy = getHeight() - (ty + sh);
             matrix.postTranslate(dx, dy);

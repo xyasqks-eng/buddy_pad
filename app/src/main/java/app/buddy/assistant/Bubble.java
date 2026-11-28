@@ -2818,12 +2818,12 @@ final class Bubble implements ChatHub.Listener {
         java.util.List<Sessions.Session> pinnedChats = new java.util.ArrayList<>();
         java.util.List<Sessions.Session> recent = new java.util.ArrayList<>();
         int ordinary = 0;
-        for (Sessions.Session chat : sessions.all) {
-            if (!chat.parent.isEmpty()) continue;
-            if (waitingIn(chat)) waiting.add(chat);
-            else if (chat.archived) continue;
-            else if (chat.pinned) pinnedChats.add(chat);
-            else if (chat.running || ordinary++ < 30) recent.add(chat);
+        for (Sessions.Session s : sessions.all) { // most recent first
+            if (!s.parent.isEmpty() || s.sideChat) continue; // a sub-agent or side chat never shows here
+            if (waitingIn(s)) waiting.add(s);
+            else if (s.archived) continue;
+            else if (s.pinned) pinnedChats.add(s);
+            else if (s.running || ordinary++ < 30) recent.add(s);
         }
         addSessionSection(R.string.bubble_waiting_chats, waiting);
         addSessionSection(R.string.sidebar_pinned, pinnedChats);
@@ -2833,17 +2833,19 @@ final class Bubble implements ChatHub.Listener {
     private void addSessionSection(int title, java.util.List<Sessions.Session> chats) {
         if (chats.isEmpty()) return;
         TextView section = Ui.text(svc, svc.getString(title), 12, Ui.MUTED);
-        section.setPaddingRelative(dp(8), dp(10), dp(8), dp(5));
+        section.setPaddingRelative(dp(8), dp(8), dp(8), dp(4));
         sessionList.addView(section, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        for (Sessions.Session chat : chats) sessionList.addView(chatRow(chat), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        for (final Sessions.Session ses : chats) {
+            sessionList.addView(chatRow(ses), new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
     }
 
-    /** A compact chat row, with a running indicator or an unread dot when needed. */
+    /** A chat, laid out like the app's Chats tab: agent tile, title and time, agent · model, last message. */
     private View chatRow(final Sessions.Session ses) {
         LinearLayout r = Ui.listRow(svc);
-        r.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
+        r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
         r.addView(Ui.agentTile(svc, ses.backend));
         LinearLayout col = new LinearLayout(svc);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2862,8 +2864,8 @@ final class Bubble implements ChatHub.Listener {
         time.setPaddingRelative(dp(8), 0, 0, 0);
         first.addView(time);
         if (ses == sessions.current) {
-            ImageView current = Ui.icon(svc, R.drawable.ms_check, Ui.ACCENT_TEXT, 16);
-            LinearLayout.LayoutParams status = new LinearLayout.LayoutParams(dp(16), dp(16));
+            ImageView current = Ui.icon(svc, R.drawable.ms_check, Ui.ACCENT_TEXT, 15);
+            LinearLayout.LayoutParams status = new LinearLayout.LayoutParams(dp(15), dp(15));
             status.setMarginStart(dp(6));
             first.addView(current, status);
         }
@@ -2880,6 +2882,23 @@ final class Bubble implements ChatHub.Listener {
             st.setPaddingRelative(0, dp(4), 0, dp(6));
             col.addView(st);
             col.addView(Ui.thinBar(svc));
+        } else {
+            String last = "";
+            for (int i = ses.messages.size() - 1; i >= 0; i--) {
+                Sessions.Msg m = ses.messages.get(i);
+                if ((m.kind == Kind.BUDDY || m.kind == Kind.USER) && !m.preview().isEmpty()) {
+                    String t = Ui.linkText(m.preview()).replace('\n', ' ');
+                    last = m.kind == Kind.USER ? svc.getString(R.string.bubble_chat_row_you, t) : t;
+                    break;
+                }
+            }
+            if (!last.isEmpty()) {
+                TextView l = Ui.text(svc, last, 14, Ui.MUTED);
+                l.setMaxLines(2);
+                l.setEllipsize(TextUtils.TruncateAt.END);
+                l.setPaddingRelative(0, dp(4), 0, 0);
+                col.addView(l);
+            }
         }
         r.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         r.setOnClickListener(v -> {
@@ -2923,7 +2942,7 @@ final class Bubble implements ChatHub.Listener {
             boolean ready = SetupState.signedIn(svc, acc.agent);
             LinearLayout r = Ui.listRow(svc);
             r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
+            r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
             if (!ready) r.setAlpha(0.45f);
             r.addView(Ui.agentTile(svc, acc.agent));
             LinearLayout t = new LinearLayout(svc);
@@ -2972,6 +2991,7 @@ final class Bubble implements ChatHub.Listener {
         log = null;
         renderedFor = sessions.current;
         Sessions.Session ses = sessions.current;
+        if (ses == null) return;
         switchOverlayDraft(ses.id);
         if (ses.messages.isEmpty()) {
             TextView hint = Ui.text(svc, svc.getString(R.string.bubble_empty_chat, ses.brainName()), 14, Ui.MUTED);
@@ -2992,7 +3012,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void switchOverlayDraft(String chat) {
-        if (chat.equals(draftChat)) return;
+        if (chat == null || chat.equals(draftChat)) return;
         if (draftChat != null && sessions.find(draftChat) != null && (input.length() > 0 || !pendingAttachments.isEmpty())) {
             overlayDrafts.put(draftChat, new OverlayDraft(input.getText().toString(), new java.util.ArrayList<>(pendingAttachments)));
         }
@@ -3055,11 +3075,7 @@ final class Bubble implements ChatHub.Listener {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         if (!draft.trim().isEmpty()) i.putExtra("draft", draft);
         if (attach) i.putExtra("attach", true);
-        java.util.ArrayList<String> attachments = new java.util.ArrayList<>(pendingAttachments);
-        if (files != null) for (String id : files) if (!attachments.contains(id)) attachments.add(id);
-        if (!attachments.isEmpty()) i.putStringArrayListExtra("files", attachments);
-        pendingAttachments.clear();
-        renderPendingStrip();
+        if (files != null) i.putStringArrayListExtra("files", files);
         input.setText("");
         collapse();
         svc.startActivity(i);
@@ -3069,14 +3085,14 @@ final class Bubble implements ChatHub.Listener {
 
     @Override
     public void onChatsChanged() {
-        if (renderedFor != sessions.current && !showingList) {
+        if (sessions.current != null && renderedFor != sessions.current && !showingList) {
             renderCurrent();
             return;
         }
         paintLive();
         refreshStatus();
         if (showingList) renderSessionList();
-        else if (expanded && renderedFor != null) restoreUnsent(renderedFor);
+        else if (expanded && renderedFor != null && sessions.find(renderedFor.id) != null) restoreUnsent(renderedFor);
     }
 
     /** Notes the user added before pressing Stop go back into the message box, to send or delete. */
@@ -4247,18 +4263,18 @@ final class Bubble implements ChatHub.Listener {
     private void showMessage(Sessions.Msg m) {
         boolean sent = m.kind == Kind.USER && SystemClock.uptimeMillis() - sentAt < 3000; // (not a rule's or a schedule's)
         if (m.files.isEmpty()) {
-            showMessage(m.kind, m.text, m);
+            showMessage(m.kind, m.text);
             if (sent) scrollToEnd();
             else followEnd();
             return;
         }
         boolean user = m.kind == Kind.USER;
-        if (!user && (!m.text.isEmpty() || m.kind == Kind.BUDDY)) showMessage(m.kind, m.text, m);
+        if (!user && !m.text.isEmpty()) showMessage(m.kind, m.text);
         for (String id : m.files) {
             if (Attachments.isImage(id)) showPicture(id, user);
             else showFileChip(id, user);
         }
-        if (user && !m.text.isEmpty()) showMessage(m.kind, m.text, m);
+        if (user && !m.text.isEmpty()) showMessage(m.kind, m.text);
         if (sent) scrollToEnd(); // what the user just sent shows, wherever they were reading
         else followEnd();
     }
@@ -4336,32 +4352,7 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    private ImageButton addReplyAction(LinearLayout row, int icon, int label, Runnable tap) {
-        String description = svc.getString(label);
-        ImageButton button = Ui.iconButton(svc, icon, description, Ui.MUTED);
-        button.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        button.setPadding(dp(9), dp(9), dp(9), dp(9));
-        button.setTooltipText(description);
-        button.setFocusable(false);
-        button.setOnClickListener(v -> tap.run());
-        row.addView(button, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        return button;
-    }
-
-    private void quoteReply(String text) {
-        String[] original = ChatActivity.splitQuote(text);
-        String quote = (original == null ? text : original[1]).trim();
-        if (quote.isEmpty()) return;
-        if (quote.length() > 800) quote = quote.substring(0, 800).trim() + "…";
-        StringBuilder draft = new StringBuilder();
-        for (String line : quote.split("\n", -1)) draft.append("> ").append(line).append('\n');
-        draft.append('\n').append(input.getText());
-        input.setText(draft);
-        input.setSelection(input.length());
-        input.requestFocus();
-    }
-
-    private void showMessage(Kind kind, String text, Sessions.Msg message) {
+    private void showMessage(Kind kind, String text) {
         if (text == null) return;
         View hint = messages.findViewWithTag("hint");
         if (hint != null) messages.removeView(hint);
@@ -4449,25 +4440,7 @@ final class Bubble implements ChatHub.Listener {
                 });
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(34), dp(34));
                 cp.setMarginStart(-dp(5)); // the icon itself in line with the text
-                LinearLayout actions = Ui.row(svc);
-                Sessions.Session replyChat = sessions.current;
-                if (!text.isEmpty()) {
-                    actions.addView(copy, cp);
-                    addReplyAction(actions, R.drawable.ms_format_quote, R.string.chat_quote, () -> quoteReply(text));
-                    addReplyAction(actions, R.drawable.ms_download, R.string.chat_reply_export_md,
-                            () -> ReplyExport.markdown(svc, replyChat.label(), text));
-                    addReplyAction(actions, R.drawable.ms_share, R.string.chat_reply_share_pdf,
-                            () -> ReplyExport.sharePdf(svc, replyChat.label(), text, this::collapse));
-                }
-                if (message != null) {
-                    ImageButton star = addReplyAction(actions, R.drawable.ms_star_outline, R.string.chat_star, () -> {});
-                    Ui.paintMessageStar(svc, star, message.starred);
-                    star.setOnClickListener(x -> {
-                        hub.setStarred(replyChat, message, !message.starred);
-                        Ui.paintMessageStar(svc, star, message.starred);
-                    });
-                }
-                whole.addView(actions);
+                whole.addView(copy, cp);
                 v = whole;
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                 p.topMargin = dp(14);

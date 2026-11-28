@@ -51,7 +51,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             if (target == null || target.archived || !target.parent.isEmpty()) {
                 target = null;
                 for (Sessions.Session s : hub.sessions.all) {
-                    if (s.parent.isEmpty() && !s.archived) {
+                    if (s.parent.isEmpty() && !s.sideChat && !s.archived) {
                         target = s;
                         break;
                     }
@@ -225,7 +225,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         // archived chats: a view of their own, one tap from the top (it was a section at the very end of the list)
         final List<Sessions.Session> archived = new ArrayList<>(); // (a helper's chat is listed by its parent's)
         for (Sessions.Session ses : hub.sessions.all)
-            if (ses.parent.isEmpty() && ses.archived && !ses.running && !ses.messages.isEmpty()) archived.add(ses);
+            if (ses.parent.isEmpty() && !ses.sideChat && ses.archived && !ses.running && !ses.messages.isEmpty()) archived.add(ses);
         java.util.Collections.sort(archived, (a, b) -> Long.compare(b.updated, a.updated));
         int archivedCount = archived.size();
         if (archivedCount == 0 && showArchived) archivedMode(false); // the last one was taken out of the archive
@@ -301,7 +301,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
         List<Sessions.Session> working = new ArrayList<>(), pinned = new ArrayList<>(), recent = new ArrayList<>();
         for (Sessions.Session ses : hub.sessions.all) {
-            if (!ses.parent.isEmpty()) continue; // a helper: its parent's chat lists it
+            if (!ses.parent.isEmpty() || ses.sideChat) continue; // a helper or side chat never appears in the main list
             if (ses.running) working.add(ses);
             else if (ses.messages.isEmpty()) continue; // hide untouched new chats
             else if (ses.archived) continue; // in the archived list above

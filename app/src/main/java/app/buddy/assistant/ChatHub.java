@@ -150,15 +150,14 @@ final class ChatHub {
     }
 
     void setArchived(List<Sessions.Session> chats, boolean on) {
-        for (Sessions.Session chat : chats) {
-            if (!sessions.all.contains(chat)) continue;
-            chat.archived = on;
-            if (on) chat.pinned = false;
-            sessions.save(chat);
+        for (Sessions.Session ses : chats) {
+            ses.archived = on;
+            if (on) ses.pinned = false;
+            sessions.save(ses);
         }
         if (on && sessions.current != null && sessions.current.archived) {
             for (Sessions.Session chat : sessions.all) {
-                if (!chat.archived && chat.parent.isEmpty()) {
+                if (!chat.archived && chat.parent.isEmpty() && !chat.sideChat) {
                     sessions.select(chat);
                     break;
                 }
@@ -167,16 +166,37 @@ final class ChatHub {
         changed();
     }
 
+    Sessions.Group createGroup(String name) {
+        String clean = ChatOrganization.groupName(name);
+        if (clean.isEmpty()) return null;
+        Sessions.Group group = sessions.addGroup(clean);
+        changed();
+        return group;
+    }
+
+    void renameGroup(Sessions.Group group, String name) {
+        String clean = ChatOrganization.groupName(name);
+        if (group == null || clean.isEmpty()) return;
+        sessions.changeGroup(group, clean, group.collapsed);
+        changed();
+    }
+
+    void deleteGroup(Sessions.Group group) {
+        if (group == null) return;
+        sessions.removeGroup(group);
+        changed();
+    }
+
     void setChatGroup(Sessions.Session chat, Sessions.Group group) {
-        if (!sessions.all.contains(chat) || (group != null && !sessions.groups.contains(group))) return;
+        if (chat == null) return;
         chat.groupId = group == null ? "" : group.id;
         sessions.save(chat);
         changed();
     }
 
-    void setStarred(Sessions.Session chat, Sessions.Msg message, boolean starred) {
-        if (!sessions.all.contains(chat) || !chat.messages.contains(message)) return;
-        message.starred = starred;
+    void toggleStar(Sessions.Session chat, Sessions.Msg msg) {
+        if (chat == null || msg == null) return;
+        msg.starred = !msg.starred;
         sessions.save(chat);
         changed();
     }
@@ -241,6 +261,21 @@ final class ChatHub {
         return s;
     }
 
+    /** Creates an ephemeral side chat linked to the current main chat (never shown in lists or saved past restart). */
+    Sessions.Session createSideChat(Sessions.Session main) {
+        Sessions.Session s = sessions.create(main.backend, false, false);
+        s.sideChat = true;
+        s.incognito = true;
+        s.archived = true;
+        s.background = false;
+        s.model = main.model;
+        s.effort = main.effort;
+        s.title = "";
+        sessions.save(s);
+        changed();
+        return s;
+    }
+
     void select(Sessions.Session s) {
         sessions.select(s);
         changed();
@@ -256,7 +291,8 @@ final class ChatHub {
     }
 
     private void deleteOne(Sessions.Session s) {
-        if (!sessions.all.contains(s)) return;
+        if (s == null || !sessions.all.contains(s)) return;
+        s.running = false;
         savedFiles.remove(s.id);
         if (CodexLive.on(s)) CodexLive.end(null);
         StepLog.deleteChat(app, s.id);
@@ -266,22 +302,25 @@ final class ChatHub {
             LinuxFiles.cancelUnder(FilePlaces.chat(app, s.id));
         } catch (java.io.IOException ignored) {
         }
-        // files sent to Linux tools stay if the chat says so (not an incognito one's: it leaves nothing behind)
-        if (s.keepFiles && !s.incognito && s.parent.isEmpty() && Linux.installed(app)) LinuxFiles.keepAfterChat(app, s.id);
-        try {
-            Helper.run(app, "delete", s.id);
-        } catch (Exception ignored) {
-        }
         viewing.remove(s);
-        if (!s.parent.isEmpty() && s.dev) { // a helper's own folder goes with it
-            final String dir = Helpers.folder(s.id);
-            new Thread(() -> {
+        final String id = s.id;
+        final boolean keep = s.keepFiles && !s.incognito && s.parent.isEmpty() && !s.sideChat && Linux.installed(app);
+        final boolean helperDev = !s.parent.isEmpty() && s.dev;
+        final String helperDir = helperDev ? Helpers.folder(id) : null;
+        // File moves and Linux cleanups can touch slow storage: never block the UI thread when deleting a chat.
+        new Thread(() -> {
+            if (keep) LinuxFiles.keepAfterChat(app, id);
+            try {
+                Helper.run(app, "delete", id);
+            } catch (Exception ignored) {
+            }
+            if (helperDir != null) {
                 try {
-                    Linux.exec(app, "rm -rf " + dir, 30);
+                    Linux.exec(app, "rm -rf " + helperDir, 30);
                 } catch (Exception ignored) {
                 }
-            }).start();
-        }
+            }
+        }, "chat-delete").start();
         if (s.parent.isEmpty()) for (Sessions.Session h : Helpers.of(this, s.id)) deleteOne(h); // its helpers go with it
         sessions.remove(s);
         Schedules.cancelAll(app, s);
@@ -347,6 +386,11 @@ final class ChatHub {
         return send(ses, shown, null, prompt, false, false);
     }
 
+    /** Sends a temporary side-chat turn: shows user's question in UI, passes full context prompt to the agent. */
+    String sendSideChat(Sessions.Session ses, String shown, String prompt, List<String> files) {
+        return send(ses, shown, files, prompt, false, false);
+    }
+
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt) {
         return send(ses, text, files, prompt, false);
     }
@@ -392,8 +436,8 @@ final class ChatHub {
             return e.getMessage();
         }
         ses.interrupted = false;
-        // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
-        if (!scheduled && !rule && ses.parent.isEmpty()) ses.archived = false;
+        // the user writing in an archived chat brings it back (not a sub-agent's or side chat's)
+        if (!scheduled && !rule && ses.parent.isEmpty() && !ses.sideChat) ses.archived = false;
         sessions.add(ses, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
         if (!scheduled && !rule) SpeechPause.sent(app);
         Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
@@ -1150,7 +1194,7 @@ final class ChatHub {
                     runEnded(ses);
                     if (!ses.lastReply.isEmpty()) {
                         Prefs.setHadReply(app);
-                        if (ses.parent.isEmpty()) flash(ses, ses.lastReply);
+                        if (ses.parent.isEmpty() && !ses.sideChat) flash(ses, ses.lastReply);
                     }
                     // what the user added but the agent never got (it made no phone action since): send it now
                     String left;
@@ -1277,7 +1321,7 @@ final class ChatHub {
     Sessions.Session latestRunning() {
         Sessions.Session latest = null;
         for (Sessions.Session s : sessions.all)
-            if (s.running && s.parent.isEmpty() && (latest == null || s.lastEventAt > latest.lastEventAt)) latest = s;
+            if (s.running && s.parent.isEmpty() && !s.sideChat && (latest == null || s.lastEventAt > latest.lastEventAt)) latest = s;
         return latest;
     }
 
@@ -1401,8 +1445,8 @@ final class ChatHub {
         // nobody is looking: the phone is locked, or the chat worked in the background and isn't the one on screen.
         // Then its end is a notification too, as for a long task's or a scheduled one's
         boolean away = Triggers.locked(app) || (ses.background && !viewing.contains(ses));
-        // (a helper's end is its parent's business: no notification)
-        if ((ses.awake || ses.scheduledRun || away) && !quiet && ses.parent.isEmpty()) KeepAwake.notifyEnded(app, ses);
+        // (a helper's or side chat's end is not a main-chat notification)
+        if ((ses.awake || ses.scheduledRun || away) && !quiet && ses.parent.isEmpty() && !ses.sideChat) KeepAwake.notifyEnded(app, ses);
         ses.scheduledRun = false;
         ses.quietRun = false;
         ses.quietSaid = false;
@@ -1418,9 +1462,9 @@ final class ChatHub {
         if (kind == Bubble.Kind.BUDDY && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.BUDDY) ses.reseed = false; // (a fork's agent has the conversation now too)
         sessions.add(ses, kind, text, files);
-        if (kind == Bubble.Kind.BUDDY && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
+        if (kind == Bubble.Kind.BUDDY && !viewing.contains(ses) && ses.parent.isEmpty() && !ses.sideChat) ses.unread = true;
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent)
-        if (kind == Bubble.Kind.BUDDY && !text.isEmpty() && Prefs.speakReplies(app) && !CodexLive.on() && ses.parent.isEmpty())
+        if (kind == Bubble.Kind.BUDDY && !text.isEmpty() && Prefs.speakReplies(app) && !CodexLive.on() && ses.parent.isEmpty() && !ses.sideChat)
             Voice.speak(app, text);
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);

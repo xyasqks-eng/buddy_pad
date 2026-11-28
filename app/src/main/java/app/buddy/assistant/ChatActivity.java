@@ -11,7 +11,6 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -65,8 +64,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private EditText input;
     private int maxBubble;
     private ToolLog log; // the tool-call group being appended to, if the last message was a step
-    private static final int SIDEBAR_WIDTH = 248;
-    private static final int DRAWER_WIDTH = 272;
     private final java.util.List<String> pending = new java.util.ArrayList<>(); // attachments for the next message
     /** Files sent to the chat's Linux tools, for the next message: their paths there (shown as chips, like attachments). */
     private java.util.List<String> pendingLinux = new java.util.ArrayList<>();
@@ -91,23 +88,32 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private FrameLayout drawerScrim;
     private FrameLayout drawerBox;
     private View sidebarDivider;
-    private LinearLayout chatSplit;
-    private View documentDivider;
-    private DocumentPreviewPanel documentPreview;
-    private String documentSource;
-    private String documentLabel;
-    private boolean expandDocument;
-    private boolean documentCanSplit;
-    private int requestedDocumentWidth;
-    private int documentPickRequest;
     private ChatSidebar sidebar;
-    private ImageButton topNewChatBtn;
+    private ImageButton topNewChatBtn, lookupBtn, workspaceBtn;
     private boolean wideMode;
     private boolean sidebarOpen;
+    private boolean switchingSession;
     private View modelChipView;
     private FrameLayout modelOverlay;
     private FrameLayout chatMenuOverlay;
     private ModelEffortCard modelCard;
+
+    // Right multi-tab workspace panel (side chat / web / documents)
+    private LinearLayout chatSplit;
+    private View workspaceDivider;
+    private WorkspacePanel workspacePanel;
+    private boolean workspaceOpen, workspaceExpanded, workspaceCanSplit;
+    private int requestedWorkspaceWidth;
+    private int documentPickRequest;
+
+    // Inline in-chat search & starred-message bar
+    private LinearLayout lookupBar;
+    private EditText lookupInput;
+    private TextView lookupStarChip, lookupCount;
+    private final java.util.List<Sessions.Msg> lookupMatches = new java.util.ArrayList<>();
+    private int lookupIndex = -1;
+    private boolean lookupStarredOnly;
+    private final java.util.Map<Sessions.Msg, View> messageViews = new java.util.IdentityHashMap<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -122,7 +128,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
         wideMode = getResources().getConfiguration().screenWidthDp >= 640;
         sidebarOpen = wideMode;
-        int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, SIDEBAR_WIDTH) : 0);
+        int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, 276) : 0);
         maxBubble = (int) (Math.max(dp(this, 260), chatW) * 0.82f);
 
         LinearLayout root = column(this);
@@ -200,10 +206,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (full != null) Toast.makeText(this, full, Toast.LENGTH_LONG).show();
         });
         top.addView(usage);
-        ImageButton lookup = iconButton(this, R.drawable.ms_search, getString(R.string.chat_lookup), MUTED);
-        lookup.setTooltipText(getString(R.string.chat_lookup));
-        lookup.setOnClickListener(v -> ConversationLookup.show(this, ses, this::jumpToMessage));
-        top.addView(lookup, new LinearLayout.LayoutParams(dp(this, 38), dp(this, 44)));
         // agents never change these, even when they may tap Buddy's screens
         options = protect(iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), MUTED));
         options.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
@@ -219,8 +221,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             refresh();
         });
         top.addView(speaker);
+        lookupBtn = iconButton(this, R.drawable.ms_search, getString(R.string.chat_lookup_title), MUTED);
+        lookupBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 38), dp(this, 38)));
+        lookupBtn.setOnClickListener(v -> toggleLookupBar());
+        top.addView(lookupBtn);
+        workspaceBtn = iconButton(this, R.drawable.preview_split, getString(R.string.workspace_toggle), MUTED);
+        workspaceBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 38), dp(this, 38)));
+        workspaceBtn.setOnClickListener(v -> toggleWorkspace());
+        top.addView(workspaceBtn);
         topNewChatBtn = iconButton(this, R.drawable.ms_edit, getString(R.string.sidebar_new_chat), MUTED);
-        topNewChatBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 42), dp(this, 42)));
+        topNewChatBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
         topNewChatBtn.setOnClickListener(v -> quickNewChat());
         topNewChatBtn.setOnLongClickListener(v -> {
             newChatSheet();
@@ -229,6 +239,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         top.addView(topNewChatBtn);
         root.addView(top, full());
         root.addView(divider(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 1)));
+        root.addView(buildLookupBar(), full());
         // how this chat asks before the agent's actions, always in sight; only the user changes it (not for a
         // sub-agent, which only looks things up, nor a notification rule's chat, which has its own stricter rules)
         approvals = protect(approvalsLine(this));
@@ -541,7 +552,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         sidebar = new ChatSidebar(this, hub, new ChatSidebar.Callbacks() {
             @Override
             public void onSelectChat(Sessions.Session s) {
-                sidebar.finishFiltering();
                 switchToSession(s);
             }
 
@@ -590,31 +600,47 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 startActivity(new Intent(ChatActivity.this, SetupActivity.class));
             }
 
-            @Override public void onNewGroup() { groupNameDialog(null, null); }
-            @Override public void onManageGroup(Sessions.Group group) { groupNameDialog(group, null); }
-            @Override public void onBatchArchive(java.util.List<Sessions.Session> chats, boolean archive) {
+            @Override
+            public void onNewGroup() {
+                groupNameDialog(null, null);
+            }
+
+            @Override
+            public void onManageGroup(Sessions.Group group) {
+                manageGroupSheet(group);
+            }
+
+            @Override
+            public void onBatchArchive(java.util.List<Sessions.Session> chats, boolean archive) {
+                if (chats.isEmpty()) return;
                 sidebar.endSelection();
                 hub.setArchived(chats, archive);
+                Toast.makeText(ChatActivity.this, archive ? R.string.chat_archived : R.string.chat_unarchived, Toast.LENGTH_SHORT).show();
                 if (archive && chats.contains(ses)) openNextActiveChat();
-                Toast.makeText(ChatActivity.this, getString(archive ? R.string.sidebar_batch_archived
-                        : R.string.sidebar_batch_restored, chats.size()), Toast.LENGTH_SHORT).show();
             }
-            @Override public void onBatchDelete(java.util.List<Sessions.Session> chats) { confirmBatchDelete(chats); }
+
+            @Override
+            public void onBatchDelete(java.util.List<Sessions.Session> chats) {
+                if (!chats.isEmpty()) confirmBatchDelete(chats);
+            }
         });
 
         LinearLayout split = new LinearLayout(this);
         split.setOrientation(LinearLayout.HORIZONTAL);
-        chatSplit = split;
 
         sidebarHost = new FrameLayout(this);
-        split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, SIDEBAR_WIDTH), LinearLayout.LayoutParams.MATCH_PARENT));
+        split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, 276), LinearLayout.LayoutParams.MATCH_PARENT));
 
         sidebarDivider = new View(this);
         sidebarDivider.setBackgroundColor(LINE);
         split.addView(sidebarDivider, new LinearLayout.LayoutParams(dp(this, 1), LinearLayout.LayoutParams.MATCH_PARENT));
 
-        split.addView(root, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
-        addDocumentPreview(split);
+        chatSplit = new LinearLayout(this);
+        chatSplit.setOrientation(LinearLayout.HORIZONTAL);
+        chatSplit.addView(root, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        addWorkspacePane(chatSplit);
+        split.addView(chatSplit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+
         frame.addView(split, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -626,7 +652,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         drawerScrim.setOnClickListener(v -> closeDrawer());
         drawerBox = new FrameLayout(this);
         drawerScrim.addView(drawerBox, new FrameLayout.LayoutParams(
-                dp(this, DRAWER_WIDTH), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+                dp(this, 286), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
         frame.addView(drawerScrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -639,9 +665,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
                         if (chatMenuOverlay != null) dismissChatMenu();
                         else if (modelOverlay != null) dismissModelPopup();
-                        else if (closeSidebarSelection()) return;
-                        else if (!wideMode && sidebarOpen) closeDrawer();
-                        else if (!backFromPreview()) finish();
+                        else if (closeLookupBar()) {
+                        } else if (closeSidebarSelection()) {
+                        } else if (backFromWorkspace()) {
+                        } else if (!wideMode && sidebarOpen) closeDrawer();
+                        else finish();
                     });
         }
 
@@ -671,43 +699,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
-        if (state != null) {
-            requestedDocumentWidth = state.getInt("documentWidth");
-            expandDocument = state.getBoolean("documentExpanded");
-            String source = state.getString("documentSource");
-            if (source != null) showDocument(source, state.getString("documentLabel"), state.getInt("documentPage"));
-            else {
-                String website = state.getString("previewWebsite");
-                if (website != null) openPreviewWebsite(website);
-            }
-        }
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state);
-        if (documentSource != null) {
-            state.putString("documentSource", documentSource);
-            state.putString("documentLabel", documentLabel);
-            state.putInt("documentPage", documentPreview.page());
-        }
-        String website = documentPreview == null ? null : documentPreview.website();
-        if (website != null) state.putString("previewWebsite", website);
-        if (documentSource != null || website != null) {
-            state.putInt("documentWidth", requestedDocumentWidth);
-            state.putBoolean("documentExpanded", expandDocument);
-        }
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (documentPreview != null) documentPreview.destroy();
-        super.onDestroy();
     }
 
     /** The chat's messages from scratch. */
     private void showAll() {
         messages.removeAllViews();
+        messageViews.clear();
         log = null;
         hint = null;
         if (ses.messages.isEmpty()) {
@@ -762,9 +759,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         foundView = null;
         for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) {
-            int firstView = messages.getChildCount();
             show(m);
-            if (m == found && firstView < messages.getChildCount()) foundView = messages.getChildAt(firstView);
+            if (m == found && messages.getChildCount() > 0) foundView = messages.getChildAt(messages.getChildCount() - 1);
         }
         if (log != null && !ses.running) log.finish();
         lastShown = lastMsg();
@@ -773,19 +769,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** The message a search led here for, and its view: scrolled to and marked once, when the screen first shows. */
     private Sessions.Msg found;
     private View foundView;
-
-    private void jumpToMessage(Sessions.Msg message) {
-        int index = ses.messages.indexOf(message);
-        if (index < 0) {
-            Toast.makeText(this, R.string.sidebar_no_matches, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        found = message;
-        shownBack = Math.max(shownBack, ses.messages.size() - index + 3);
-        following = false;
-        showAll();
-        showFound();
-    }
 
     /** Brings the found message into view (a little below the top) and tints it for a moment. */
     private void showFound() {
@@ -887,6 +870,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (workspacePanel != null) workspacePanel.destroy();
+        super.onDestroy();
+    }
+
     /** How many lines of a long step the chat shows until it's tapped. */
     private static final int STEP_LINES = 4;
 
@@ -979,23 +968,26 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     @Override
     public void onChatsChanged() {
-        if (hub.sessions.find(ses.id) == null) {
-            Sessions.Session next = null;
-            for (Sessions.Session s : hub.sessions.all) {
-                if (s.parent.isEmpty() && !s.archived) {
-                    next = s;
-                    break;
-                }
-            }
-            if (next != null) {
-                switchToSession(next);
-            } else {
-                switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
-            }
+        if (isFinishing() || isDestroyed() || switchingSession) return;
+        if (ses == null || hub.sessions.find(ses.id) == null) {
+            openNextActiveChat();
             return;
         }
         refresh();
         if (sidebar != null) sidebar.render();
+        if (lookupBar != null && lookupBar.getVisibility() == View.VISIBLE) refreshLookup(false);
+    }
+
+    private void openNextActiveChat() {
+        Sessions.Session next = null;
+        for (Sessions.Session s : hub.sessions.all) {
+            if (s.parent.isEmpty() && !s.sideChat && !s.archived) {
+                next = s;
+                break;
+            }
+        }
+        if (next == null) next = hub.create(Prefs.backend(this), true, Prefs.devMode(this));
+        switchToSession(next);
     }
 
     @Override
@@ -1023,6 +1015,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             drawerScrim.setVisibility(View.GONE);
             sidebarHost.addView(sidebar, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            sidebarHost.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
+            sidebarDivider.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
         } else {
             sidebarHost.setVisibility(View.GONE);
             sidebarDivider.setVisibility(View.GONE);
@@ -1030,7 +1024,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             drawerScrim.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
         }
-        layoutDocument();
+        if (topNewChatBtn != null) {
+            topNewChatBtn.setVisibility((wideMode && sidebarOpen) ? View.GONE : View.VISIBLE);
+        }
+        layoutWorkspace();
     }
 
     private void toggleSidebar() {
@@ -1042,7 +1039,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         applySidebarLayout();
         if (!wideMode && sidebarOpen) {
-            drawerBox.setTranslationX(-dp(this, DRAWER_WIDTH));
+            drawerBox.setTranslationX(-dp(this, 286));
             drawerBox.animate().translationX(0f).setDuration(180).start();
         }
     }
@@ -1060,60 +1057,64 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         dismissChatMenu();
         dismissModelPopup();
         if (!wideMode) closeDrawer();
-        if (next == ses) return;
-        ++documentPickRequest;
-        closeDocument();
-
-        if (Voice.listening()) Voice.stopListening();
-        if (ses != null) {
-            hub.setViewing(ses, false);
-            hub.setOnScreen(ses, false);
-        }
-        if (browser != null) browser.setShown(false);
-        if (backgroundPanel != null) backgroundPanel.setShown(false);
-
-        ses = next;
-        getIntent().putExtra("id", ses.id);
-        pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
-        pending.clear();
-        setQuote(null);
-        shownBack = Sessions.PAGE;
-        lastShown = null;
-        found = null;
-        foundView = null;
-        if (input != null) input.setText("");
-
-        // Rebind per-session browser & background panels in place
-        if (chatRoot != null && browser != null) {
-            int bi = chatRoot.indexOfChild(browser);
-            if (bi >= 0) {
-                ViewGroup.LayoutParams blp = browser.getLayoutParams();
-                chatRoot.removeViewAt(bi);
-                browser = new BrowserPanel(this, ses.id, false);
-                browser.setVisibility(View.GONE);
-                chatRoot.addView(browser, bi, blp);
+        if (next == ses || switchingSession) return;
+        switchingSession = true;
+        try {
+            if (Voice.listening()) Voice.stopListening();
+            Sessions.Session prev = ses;
+            ses = next;
+            getIntent().putExtra("id", ses.id);
+            if (prev != null && hub.sessions.all.contains(prev)) {
+                hub.setViewing(prev, false);
+                hub.setOnScreen(prev, false);
             }
-        }
-        if (chatRoot != null && backgroundPanel != null) {
-            int gi = chatRoot.indexOfChild(backgroundPanel);
-            if (gi >= 0) {
-                ViewGroup.LayoutParams glp = backgroundPanel.getLayoutParams();
-                chatRoot.removeViewAt(gi);
-                backgroundPanel = new BackgroundPanel(this, ses);
-                chatRoot.addView(backgroundPanel, gi, glp);
-            }
-        }
+            if (browser != null) browser.setShown(false);
+            if (backgroundPanel != null) backgroundPanel.setShown(false);
 
-        hub.select(ses);
-        hub.setViewing(ses, true);
-        hub.setOnScreen(ses, hasWindowFocus());
-        if (live != null) live.setVisibility(CodexLive.available(this, ses) ? View.VISIBLE : View.GONE);
-        if (sidebar != null) sidebar.setActiveChat(ses.id);
-        renderTray();
-        showAll();
-        refresh();
-        paintSending();
-        scrollToEnd();
+            pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
+            pending.clear();
+            setQuote(null);
+            shownBack = Sessions.PAGE;
+            lastShown = null;
+            found = null;
+            foundView = null;
+            if (input != null) input.setText("");
+
+            // Rebind per-session browser & background panels in place
+            if (chatRoot != null && browser != null) {
+                int bi = chatRoot.indexOfChild(browser);
+                if (bi >= 0) {
+                    ViewGroup.LayoutParams blp = browser.getLayoutParams();
+                    chatRoot.removeViewAt(bi);
+                    browser = new BrowserPanel(this, ses.id, false);
+                    browser.setVisibility(View.GONE);
+                    chatRoot.addView(browser, bi, blp);
+                }
+            }
+            if (chatRoot != null && backgroundPanel != null) {
+                int gi = chatRoot.indexOfChild(backgroundPanel);
+                if (gi >= 0) {
+                    ViewGroup.LayoutParams glp = backgroundPanel.getLayoutParams();
+                    chatRoot.removeViewAt(gi);
+                    backgroundPanel = new BackgroundPanel(this, ses);
+                    chatRoot.addView(backgroundPanel, gi, glp);
+                }
+            }
+
+            hub.select(ses);
+            hub.setViewing(ses, true);
+            hub.setOnScreen(ses, hasWindowFocus());
+            if (live != null) live.setVisibility(CodexLive.available(this, ses) ? View.VISIBLE : View.GONE);
+            if (sidebar != null) sidebar.setActiveChat(ses.id);
+            renderTray();
+            showAll();
+            refresh();
+            paintSending();
+            if (lookupBar != null && lookupBar.getVisibility() == View.VISIBLE) refreshLookup(false);
+            scrollToEnd();
+        } finally {
+            switchingSession = false;
+        }
     }
 
     private void quickNewChat() {
@@ -1180,111 +1181,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         d[0].show();
     }
 
-    private void openNextActiveChat() {
-        for (Sessions.Session chat : hub.sessions.all) {
-            if (chat.parent.isEmpty() && !chat.archived) {
-                switchToSession(chat);
-                return;
-            }
-        }
-        switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
-    }
-
-    private boolean closeSidebarSelection() {
-        boolean visible = wideMode ? sidebarHost.getVisibility() == View.VISIBLE : sidebarOpen;
-        return visible && sidebar != null && sidebar.endSelection();
-    }
-
-    private void confirmBatchDelete(java.util.List<Sessions.Session> chats) {
-        StringBuilder names = new StringBuilder();
-        int listed = Math.min(5, chats.size());
-        for (int i = 0; i < listed; i++) {
-            if (i > 0) names.append('\n');
-            names.append(ChatOrganization.snippet(chats.get(i).label(), ""));
-        }
-        if (listed < chats.size()) names.append('\n').append(getString(R.string.sidebar_selected_more, chats.size() - listed));
-        confirmSheet(this, getString(R.string.sidebar_batch_delete_title, chats.size()), names.toString(),
-                getString(R.string.main_delete_action), true, () -> {
-                    sidebar.endSelection();
-                    hub.delete(chats);
-                });
-    }
-
-    private void chooseChatGroup(Sessions.Session chat) {
-        java.util.List<Sessions.Group> groups = new java.util.ArrayList<>(hub.sessions.groups);
-        String[] labels = new String[groups.size() + 2];
-        labels[0] = getString(R.string.sidebar_no_group);
-        labels[labels.length - 1] = getString(R.string.sidebar_new_group);
-        int selected = 0;
-        for (int i = 0; i < groups.size(); i++) {
-            labels[i + 1] = groups.get(i).name;
-            if (groups.get(i).id.equals(chat.groupId)) selected = i + 1;
-        }
-        new android.app.AlertDialog.Builder(this).setTitle(R.string.sidebar_move_group)
-                .setSingleChoiceItems(labels, selected, (dialog, position) -> {
-                    dialog.dismiss();
-                    if (position == labels.length - 1) groupNameDialog(null, chat);
-                    else hub.setChatGroup(chat, position == 0 ? null : groups.get(position - 1));
-                }).setNegativeButton(android.R.string.cancel, null).show();
-    }
-
-    private void groupNameDialog(Sessions.Group existing, Sessions.Session chat) {
-        LinearLayout container = column(this);
-        container.setPaddingRelative(dp(this, 22), 0, dp(this, 22), 0);
-        EditText name = new EditText(this);
-        name.setSingleLine(true);
-        name.setTextColor(TEXT);
-        name.setHintTextColor(MUTED);
-        name.setHint(R.string.sidebar_group_name);
-        name.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        if (existing != null) {
-            name.setText(existing.name);
-            name.selectAll();
-        }
-        container.addView(name, full());
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
-                .setTitle(existing == null ? R.string.sidebar_new_group : R.string.sidebar_manage_group)
-                .setView(container).setPositiveButton(R.string.chat_rename_save, null)
-                .setNegativeButton(android.R.string.cancel, null);
-        if (existing != null) {
-            builder.setNeutralButton(R.string.sidebar_remove_group, (dialog, position) ->
-                    confirmSheet(this, getString(R.string.sidebar_remove_group), getString(R.string.sidebar_remove_group_body),
-                            getString(R.string.sidebar_remove_group), true, () -> {
-                                hub.sessions.removeGroup(existing);
-                                sidebar.render();
-                            }));
-        }
-        android.app.AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        name.requestFocus();
-        dialog.show();
-        Runnable save = () -> {
-            String label = ChatOrganization.groupName(name.getText().toString());
-            if (label.isEmpty()) {
-                name.setError(getString(R.string.sidebar_group_name));
-                return;
-            }
-            for (Sessions.Group group : hub.sessions.groups) {
-                if (group != existing && group.name.equalsIgnoreCase(label)) {
-                    name.setError(getString(R.string.sidebar_group_exists));
-                    return;
-                }
-            }
-            if (existing == null) {
-                Sessions.Group group = hub.sessions.addGroup(label);
-                if (chat != null) hub.setChatGroup(chat, group);
-            } else hub.sessions.changeGroup(existing, label, existing.collapsed);
-            sidebar.render();
-            dialog.dismiss();
-        };
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save.run());
-        name.setOnEditorActionListener((v, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_DONE) return false;
-            save.run();
-            return true;
-        });
-    }
-
     private void sidebarChatMenu(final Sessions.Session target, final View anchor) {
         if (target == null) return;
         dismissChatMenu();
@@ -1322,12 +1218,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             renameChatSheet(target);
         }), full());
 
-        card.addView(floatingMenuRow(R.drawable.ms_folder,
-                getString(hub.sessions.group(target.groupId) == null ? R.string.sidebar_add_to_group
-                        : R.string.sidebar_move_group), TEXT, () -> {
-                    dismissChatMenu();
-                    chooseChatGroup(target);
-                }), full());
+        card.addView(floatingMenuRow(R.drawable.ms_folder, getString(R.string.sidebar_move_group), TEXT, () -> {
+            dismissChatMenu();
+            chooseChatGroup(target);
+        }), full());
 
         card.addView(floatingMenuRow(R.drawable.ms_archive,
                 getString(target.archived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive), TEXT, () -> {
@@ -1614,12 +1508,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             dismissModelPopup();
             return;
         }
-        if (closeSidebarSelection()) return;
+        if (closeLookupBar() || closeSidebarSelection() || backFromWorkspace()) return;
         if (!wideMode && sidebarOpen) {
             closeDrawer();
             return;
         }
-        if (!backFromPreview()) super.onBackPressed();
+        super.onBackPressed();
     }
 
     // ------------------------------------------------------ helpers
@@ -3671,6 +3565,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             LinearLayout.LayoutParams p = full();
             p.topMargin = dp(this, 12);
+            messageViews.put(m, col);
             messages.addView(col, p);
             return;
         }
@@ -3718,8 +3613,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 // one way to add a file, whatever its size
                 {R.drawable.ms_description, getString(R.string.chat_attach_files), getString(linuxFiles()
                         ? R.string.chat_attach_files_linux_sub : R.string.chat_attach_files_sub)},
-                {R.drawable.ms_open_in_full, getString(R.string.document_preview_pick), getString(R.string.document_preview_pick_sub)},
-                {R.drawable.ms_language, getString(R.string.web_preview_open), getString(R.string.web_preview_open_sub)},
+                {R.drawable.ms_chat_bubble, getString(R.string.chat_attach_side_chat), getString(R.string.chat_attach_side_chat_sub)},
+                {R.drawable.ms_language, getString(R.string.chat_attach_web), getString(R.string.chat_attach_web_sub)},
+                {R.drawable.preview_split, getString(R.string.chat_attach_doc_preview), getString(R.string.chat_attach_doc_preview_sub)},
         };
         for (int i = 0; i < opts.length; i++) {
             final int which = i;
@@ -3767,22 +3663,32 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 }
                 startActivityForResult(i, REQ_PHOTOS);
             } else if (which == 3) {
-                String[] types = {
-                        DocumentPages.Format.PDF.mimeType(),
-                        DocumentPages.Format.PPTX.mimeType(),
-                        DocumentPages.Format.DOCX.mimeType()
-                };
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types);
-                startActivityForResult(i, REQ_PREVIEW_DOCUMENT);
+                openSideChatWithFocus(null);
             } else if (which == 4) {
                 openWebsiteDialog();
+            } else if (which == 5) {
+                pickDocumentForWorkspace();
             } else {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
                         .putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, true);
                 startActivityForResult(i, REQ_FILES);
             }
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.chat_no_app_for_action, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void pickDocumentForWorkspace() {
+        String[] types = {
+                DocumentPages.Format.PDF.mimeType(),
+                DocumentPages.Format.PPTX.mimeType(),
+                DocumentPages.Format.DOCX.mimeType()
+        };
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types);
+        try {
+            startActivityForResult(i, REQ_PREVIEW_DOCUMENT);
         } catch (android.content.ActivityNotFoundException e) {
             Toast.makeText(this, R.string.chat_no_app_for_action, Toast.LENGTH_LONG).show();
         }
@@ -3907,7 +3813,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             tx.addView(single(text(this, getString(R.string.chat_attach_in_linux), 12, MUTED)));
             chip.addView(tx);
             chip.setMinimumHeight(dp(this, 64));
-            chip.setOnClickListener(v -> openLinuxAttachment(path));
+            // a tap shows it where it is, on the Files screen
+            chip.setOnClickListener(v -> openFiles(path.substring(0, Math.max(1, path.lastIndexOf('/')))));
             f.addView(chip);
             ImageButton x = new ImageButton(this);
             x.setImageResource(R.drawable.ms_close);
@@ -3951,7 +3858,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         paintSend();
     }
 
-    /** A photo thumbnail or an attachment chip, both with a tap to view. */
+    /** A photo thumbnail (rounded) or a file chip; tapping opens it in another app. */
     private View attachmentView(final String id, boolean inThread) {
         View v;
         if (Attachments.isImage(id)) {
@@ -4014,273 +3921,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         } catch (Exception e) {
             Toast.makeText(this, getString(R.string.chat_no_app_for_file, name), Toast.LENGTH_SHORT).show();
         }
-    }
-
-    // --------------------------------------------------------- document preview
-
-    private void addDocumentPreview(LinearLayout split) {
-        FrameLayout divider = new FrameLayout(this);
-        divider.setBackgroundColor(PreviewChrome.WORKSPACE);
-        divider.setContentDescription(getString(R.string.document_preview_resize));
-        divider.setFocusable(true);
-        View line = new View(this);
-        line.setBackgroundColor(PreviewChrome.BORDER);
-        divider.addView(line, new FrameLayout.LayoutParams(dp(this, 1), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        View handle = new View(this);
-        handle.setBackground(rounded(this, PreviewChrome.GRIP, 3));
-        divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 30), Gravity.CENTER));
-        android.view.PointerIcon pointer = android.view.PointerIcon.getSystemIcon(this,
-                android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW);
-        divider.setPointerIcon(pointer);
-        divider.setOnTouchListener(new View.OnTouchListener() {
-            private float startX;
-            private int startWidth;
-
-            @Override public boolean onTouch(View view, MotionEvent event) {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startX = event.getRawX();
-                        startWidth = documentPreview.getWidth();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        int direction = chatSplit.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
-                        resizeDocument(startWidth + direction * Math.round(startX - event.getRawX()));
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        return true;
-                    default:
-                        return false;
-                }
-            }
-        });
-        divider.setOnKeyListener((v, key, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            int direction = chatSplit.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
-            if (key == KeyEvent.KEYCODE_DPAD_LEFT) resizeDocument(documentPreview.getWidth() + direction * dp(this, 32));
-            else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) resizeDocument(documentPreview.getWidth() - direction * dp(this, 32));
-            else return false;
-            return true;
-        });
-        documentDivider = divider;
-        divider.setVisibility(View.GONE);
-        split.addView(divider, new LinearLayout.LayoutParams(dp(this, 16), LinearLayout.LayoutParams.MATCH_PARENT));
-        documentPreview = new DocumentPreviewPanel(this, () -> {
-            expandDocument = !expandDocument;
-            if (expandDocument) hideDocumentKeyboard();
-            layoutDocument();
-        }, this::closeDocument);
-        documentPreview.setVisibility(View.GONE);
-        split.addView(documentPreview, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
-        split.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l != or - ol) layoutDocument();
-        });
-    }
-
-    private void resizeDocument(int newWidth) {
-        requestedDocumentWidth = newWidth;
-        layoutDocument();
-        requestedDocumentWidth = documentPreview.getLayoutParams().width;
-    }
-
-    private void layoutDocument() {
-        int width = chatSplit.getWidth();
-        if (width <= 0) width = dp(this, getResources().getConfiguration().screenWidthDp);
-        boolean hasWebsite = documentPreview.website() != null;
-        boolean hasDocument = documentSource != null || hasWebsite;
-        boolean showSidebar = wideMode && sidebarOpen;
-        int available = width - dp(this, 16);
-        int minDoc = dp(this, 280), minChat = dp(this, 350);
-        if (hasDocument && (expandDocument || available - dp(this, SIDEBAR_WIDTH + 1) < minDoc + minChat)) showSidebar = false;
-        if (showSidebar) available -= dp(this, SIDEBAR_WIDTH + 1);
-        int requested = requestedDocumentWidth > 0 ? requestedDocumentWidth : Math.round(available * (hasWebsite ? .60f : .54f));
-        int previewWidth = DocumentPaneWidth.resolve(available, minDoc, minChat, requested);
-        documentCanSplit = previewWidth > 0;
-        boolean fullDocument = hasDocument && (expandDocument || !documentCanSplit);
-
-        sidebarHost.setVisibility(showSidebar ? View.VISIBLE : View.GONE);
-        sidebarDivider.setVisibility(showSidebar ? View.VISIBLE : View.GONE);
-        topNewChatBtn.setVisibility(showSidebar ? View.GONE : View.VISIBLE);
-        chatRoot.setVisibility(fullDocument ? View.GONE : View.VISIBLE);
-        documentDivider.setVisibility(hasDocument && !fullDocument ? View.VISIBLE : View.GONE);
-        documentPreview.setVisibility(hasDocument ? View.VISIBLE : View.GONE);
-        if (hasDocument) {
-            documentPreview.setViewMode(documentCanSplit, fullDocument);
-            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) documentPreview.getLayoutParams();
-            int paneWidth = fullDocument ? 0 : previewWidth;
-            int weight = fullDocument ? 1 : 0;
-            if (params.width != paneWidth || params.weight != weight) {
-                params.width = paneWidth;
-                params.weight = weight;
-                documentPreview.setLayoutParams(params);
-            }
-        }
-        int chatWidth = width - (showSidebar ? dp(this, SIDEBAR_WIDTH + 1) : 0)
-                - (hasDocument && !fullDocument ? dp(this, 16) + previewWidth : 0);
-        int messageWidth = (int) (Math.max(dp(this, 260), chatWidth) * 0.82f);
-        if (maxBubble != messageWidth) {
-            maxBubble = messageWidth;
-            resizeVisibleMessages(messages);
-        }
-    }
-
-    private void resizeVisibleMessages(View view) {
-        if (view instanceof TextView && view.getTag(R.id.document_preview_user_bubble) instanceof Integer) {
-            int inset = (Integer) view.getTag(R.id.document_preview_user_bubble);
-            ((TextView) view).setMaxWidth(maxBubble - inset);
-        } else if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) resizeVisibleMessages(group.getChildAt(i));
-        }
-    }
-
-    private void importDocumentPreview(android.net.Uri uri) {
-        int request = ++documentPickRequest;
-        Toast.makeText(this, R.string.chat_adding, Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                String name = (String) LinuxFiles.about(this, uri)[0];
-                String id = Attachments.importUri(this, uri);
-                runOnUiThread(() -> {
-                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest) {
-                        showDocument(id, name, 0);
-                    }
-                });
-            } catch (IOException | RuntimeException e) {
-                runOnUiThread(() -> {
-                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest) {
-                        String reason = e.getMessage();
-                        Toast.makeText(this, reason == null ? getString(R.string.document_preview_error) : reason,
-                                Toast.LENGTH_LONG).show();
-                    }
-                });
-            }
-        }, "document-import").start();
-    }
-
-    private void openLinuxAttachment(String path) {
-        if (DocumentPages.Format.of(path) != null) openDocument(path);
-        else openFiles(documentParent(path));
-    }
-
-    private String documentParent(String path) {
-        return path.substring(0, Math.max(1, path.lastIndexOf('/')));
-    }
-
-    private void openDocument(String source) {
-        ++documentPickRequest;
-        if (!source.equals(documentSource)) showDocument(source, null, 0);
-    }
-
-    private void showDocument(String source, String label, int page) {
-        boolean linux = source.startsWith("/");
-        File file;
-        try {
-            if (linux) {
-                file = FilePlaces.entry(this, ses.id, FilePlaces.fromLinux(this, source));
-                FilePlaces.Entry entry = FilePlaces.stat(file);
-                if (entry == null || !entry.regular) throw new IOException();
-            } else {
-                file = Attachments.file(this, source);
-            }
-            if (file == null || !file.isFile() || DocumentPages.Format.of(file.getName()) == null) throw new IOException();
-        } catch (IOException | SecurityException e) {
-            Toast.makeText(this, R.string.document_preview_error, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        dismissModelPopup();
-        documentSource = source;
-        documentLabel = label;
-        layoutDocument();
-        if (expandDocument || !documentCanSplit) hideDocumentKeyboard();
-        String name = label != null && !label.isEmpty() ? label : linux ? file.getName() : Attachments.name(source);
-        String linuxChat = linux ? ses.id : null;
-        documentPreview.open(file, name, linuxChat, page, linux
-                ? () -> openExternalDocument(FilesProvider.linuxUri(file, linuxChat), name)
-                : () -> openExternalAttachment(source), this::quoteDocument);
-    }
-
-    boolean openPreviewWebsite(String url) {
-        String address = PreviewAddress.explicit(url);
-        if (address == null || documentPreview == null || isFinishing()) return false;
-        if (address.equals(documentPreview.website())) return true;
-        ++documentPickRequest;
-        dismissModelPopup();
-        documentSource = null;
-        documentLabel = null;
-        documentPreview.openWebsite(address);
-        layoutDocument();
-        if (expandDocument || !documentCanSplit) hideDocumentKeyboard();
-        return true;
-    }
-
-    private void openWebsiteDialog() {
-        LinearLayout form = column(this);
-        form.setPaddingRelative(dp(this, 20), dp(this, 4), dp(this, 20), 0);
-        EditText address = new EditText(this);
-        address.setSingleLine(true);
-        address.setTextColor(PreviewChrome.TEXT);
-        address.setHintTextColor(PreviewChrome.SECONDARY);
-        address.setHint(R.string.web_preview_address_example);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_GO);
-        form.addView(address, full());
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle(R.string.web_preview_open)
-                .setView(form).setPositiveButton(R.string.web_preview_go, null)
-                .setNegativeButton(android.R.string.cancel, null).create();
-        Runnable go = () -> {
-            String url = PreviewAddress.fromInput(address.getText().toString());
-            if (url == null) {
-                address.setError(getString(R.string.web_preview_bad_address));
-                return;
-            }
-            dialog.dismiss();
-            openPreviewWebsite(url);
-        };
-        address.setOnEditorActionListener((v, action, event) -> {
-            if (!WebPreviewPanel.goKey(action, event)) return false;
-            go.run();
-            return true;
-        });
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        address.requestFocus();
-        dialog.show();
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> go.run());
-    }
-
-    private boolean backFromPreview() {
-        if (documentPreview != null && documentPreview.goBackOnWebsite()) return true;
-        return closeDocument();
-    }
-
-    private void hideDocumentKeyboard() {
-        android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
-        if (keyboard != null) keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
-    }
-
-    private void quoteDocument(String text, String attachmentId) {
-        if (!documentCanSplit) closeDocument();
-        else if (expandDocument) {
-            expandDocument = false;
-            layoutDocument();
-        }
-        if (attachmentId != null) {
-            pending.add(attachmentId);
-            renderTray();
-        }
-        quote(text);
-    }
-
-    private boolean closeDocument() {
-        if (documentSource == null && (documentPreview == null || documentPreview.website() == null)) return false;
-        ++documentPickRequest;
-        documentSource = null;
-        documentLabel = null;
-        expandDocument = false;
-        documentPreview.reset();
-        layoutDocument();
-        return true;
     }
 
     /** m: the message drawn, for its long press and marks (null: none, e.g. a line added live). */
@@ -4387,22 +4027,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 swipeToQuote(v, text);
                 acts.addView(replyAction(R.drawable.ms_format_quote, R.string.chat_quote, x -> quote(text)),
                         new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
-                Sessions.Session replyChat = ses;
-                acts.addView(replyAction(R.drawable.ms_download, R.string.chat_reply_export_md,
-                                x -> ReplyExport.markdown(this, replyChat.label(), text)),
-                        new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
-                acts.addView(replyAction(R.drawable.ms_share, R.string.chat_reply_share_pdf,
-                                x -> ReplyExport.sharePdf(this, replyChat.label(), text, () -> {})),
-                        new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
-                if (reply != null) {
-                    ImageButton star = replyAction(R.drawable.ms_star_outline, R.string.chat_star, x -> {
-                        hub.setStarred(replyChat, reply, !reply.starred);
-                        Ui.paintMessageStar(this, (ImageButton) x, reply.starred);
-                    });
-                    Ui.paintMessageStar(this, star, reply.starred);
-                    acts.addView(star, new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
-                }
                 if (reply != null && ses.parent.isEmpty()) {
+                    acts.addView(replyAction(R.drawable.ms_chat_bubble, R.string.workspace_side_ask_action,
+                            x -> openSideChatWithFocus(text)),
+                            new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                    ImageButton starBtn = replyAction(R.drawable.ms_star_outline, R.string.chat_star, null);
+                    Ui.paintMessageStar(this, starBtn, reply.starred);
+                    starBtn.setOnClickListener(x -> {
+                        hub.toggleStar(ses, reply);
+                        Ui.paintMessageStar(this, starBtn, reply.starred);
+                    });
+                    acts.addView(starBtn, new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                    acts.addView(replyAction(R.drawable.ms_download, R.string.chat_reply_export,
+                            x -> exportReplySheet(text)),
+                            new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
                     acts.addView(replyAction(R.drawable.ms_call_split, R.string.chat_fork, x -> fork(reply)),
                             new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
                 }
@@ -4431,6 +4069,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 v = r;
             }
         }
+        if (m != null) messageViews.put(m, v);
         messages.addView(v, p);
     }
 
@@ -4443,7 +4082,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         links(tv);
         if (q == null) {
             tv.setMaxWidth(maxBubble);
-            tv.setTag(R.id.document_preview_user_bubble, 0);
             tv.setBackground(corners(this, USER, 20, 20, 6, 20));
             tv.setPaddingRelative(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
             return tv;
@@ -4453,9 +4091,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         b.setPaddingRelative(dp(this, 8), dp(this, 8), dp(this, 8), dp(this, 10));
         TextView qt = quoteLine(b, q[0], 0x33000000);
         qt.setMaxWidth(maxBubble - dp(this, 40));
-        qt.setTag(R.id.document_preview_user_bubble, dp(this, 40));
         tv.setMaxWidth(maxBubble - dp(this, 16));
-        tv.setTag(R.id.document_preview_user_bubble, dp(this, 16));
         tv.setPaddingRelative(dp(this, 6), dp(this, 8), dp(this, 6), 0);
         if (!q[1].isEmpty()) b.addView(tv, wrap());
         b.setLongClickable(true); // (so it gets the touches its long press and swipe need)
@@ -4516,7 +4152,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         bottomSheet(this, c).show();
     }
 
-    /** Keep mail links and route HTTP links into the chat's resizable preview. */
+    /** Web links, localhost URLs, and email addresses become tappable (selectable text stays selectable). */
     private static void links(TextView tv) {
         android.text.SpannableString text = new android.text.SpannableString(tv.getText());
         android.text.util.Linkify.addLinks(text, android.text.util.Linkify.WEB_URLS | android.text.util.Linkify.EMAIL_ADDRESSES);
@@ -4566,12 +4202,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show();
                 }});
                 items.add(new Object[]{R.drawable.ms_format_quote, R.string.chat_quote, (Runnable) () -> quote(m.text)});
-            }
-            Sessions.Session messageChat = ses;
-            if (messageChat.messages.contains(m)) {
-                items.add(new Object[]{m.starred ? R.drawable.ms_star : R.drawable.ms_star_outline,
-                        m.starred ? R.string.chat_unstar : R.string.chat_star,
-                        (Runnable) () -> hub.setStarred(messageChat, m, !m.starred)});
             }
             boolean own = ses.parent.isEmpty() && ses.messages.contains(m);
             if (own && !ses.running) items.add(new Object[]{R.drawable.ms_edit, R.string.chat_edit, (Runnable) () -> editMessage(m)});
@@ -4916,5 +4546,541 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             rows.setVisibility(o ? View.VISIBLE : View.GONE);
             chevron.setImageResource(o ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
         }
+    }
+
+    // --------------------------------------------------------- inline in-chat search & star bar
+
+    private LinearLayout buildLookupBar() {
+        lookupBar = row(this);
+        lookupBar.setGravity(Gravity.CENTER_VERTICAL);
+        lookupBar.setBackgroundColor(CARD);
+        lookupBar.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 8), dp(this, 6));
+        lookupBar.setVisibility(View.GONE);
+
+        lookupInput = new EditText(this);
+        lookupInput.setSingleLine(true);
+        lookupInput.setBackground(outlined(this, BG, 16, OUTLINE, 1));
+        lookupInput.setTextColor(TEXT);
+        lookupInput.setHintTextColor(MUTED);
+        lookupInput.setTextSize(13);
+        lookupInput.setHint(R.string.chat_lookup_query);
+        lookupInput.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 12), dp(this, 6));
+        lookupInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        lookupInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refreshLookup(true); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        lookupInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                    || (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                jumpLookup(1);
+                return true;
+            }
+            return false;
+        });
+        lookupBar.addView(lookupInput, new LinearLayout.LayoutParams(0, dp(this, 34), 1));
+
+        lookupStarChip = text(this, getString(R.string.chat_lookup_starred_only), 12, MUTED);
+        lookupStarChip.setTypeface(sans(this, 500));
+        lookupStarChip.setPaddingRelative(dp(this, 10), dp(this, 6), dp(this, 10), dp(this, 6));
+        lookupStarChip.setBackground(outlined(this, CARD2, 16, OUTLINE, 1));
+        lookupStarChip.setOnClickListener(v -> {
+            lookupStarredOnly = !lookupStarredOnly;
+            lookupStarChip.setTextColor(lookupStarredOnly ? ON_ACCENT : MUTED);
+            lookupStarChip.setBackground(lookupStarredOnly ? rounded(this, ACCENT, 16) : outlined(this, CARD2, 16, OUTLINE, 1));
+            refreshLookup(true);
+        });
+        LinearLayout.LayoutParams scp = wrap();
+        scp.setMarginStart(dp(this, 6));
+        lookupBar.addView(lookupStarChip, scp);
+
+        lookupCount = monoText(this, getString(R.string.chat_lookup_none), 12, MUTED);
+        lookupCount.setPaddingRelative(dp(this, 8), 0, dp(this, 4), 0);
+        lookupBar.addView(lookupCount);
+
+        ImageButton prev = iconButton(this, R.drawable.ms_expand_less, getString(R.string.chat_lookup_prev), TEXT2);
+        prev.setBackgroundResource(ripple(this, true));
+        prev.setOnClickListener(v -> jumpLookup(-1));
+        lookupBar.addView(prev, new LinearLayout.LayoutParams(dp(this, 32), dp(this, 32)));
+
+        ImageButton next = iconButton(this, R.drawable.ms_expand_more, getString(R.string.chat_lookup_next), TEXT2);
+        next.setBackgroundResource(ripple(this, true));
+        next.setOnClickListener(v -> jumpLookup(1));
+        lookupBar.addView(next, new LinearLayout.LayoutParams(dp(this, 32), dp(this, 32)));
+
+        ImageButton close = iconButton(this, R.drawable.ms_close, getString(R.string.document_close), MUTED);
+        close.setBackgroundResource(ripple(this, true));
+        close.setOnClickListener(v -> closeLookupBar());
+        lookupBar.addView(close, new LinearLayout.LayoutParams(dp(this, 32), dp(this, 32)));
+
+        return lookupBar;
+    }
+
+    private void toggleLookupBar() {
+        if (lookupBar.getVisibility() == View.VISIBLE) {
+            closeLookupBar();
+            return;
+        }
+        lookupBar.setVisibility(View.VISIBLE);
+        lookupBtn.setImageTintList(ColorStateList.valueOf(ACCENT_TEXT));
+        refreshLookup(true);
+        lookupInput.requestFocus();
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(lookupInput, 0);
+    }
+
+    private boolean closeLookupBar() {
+        if (lookupBar == null || lookupBar.getVisibility() != View.VISIBLE) return false;
+        lookupBar.setVisibility(View.GONE);
+        lookupBtn.setImageTintList(ColorStateList.valueOf(MUTED));
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(lookupInput.getWindowToken(), 0);
+        lookupInput.clearFocus();
+        return true;
+    }
+
+    private void refreshLookup(boolean jumpToLatest) {
+        lookupMatches.clear();
+        String q = lookupInput == null ? "" : lookupInput.getText().toString().trim();
+        for (Sessions.Msg m : ses.messages) {
+            if (m.kind == Bubble.Kind.STEP || m.kind == Bubble.Kind.NOTE) continue;
+            if (lookupStarredOnly && !m.starred) continue;
+            if (!q.isEmpty() && !ChatOrganization.matches(q, m.text)) continue;
+            lookupMatches.add(m);
+        }
+        if (lookupMatches.isEmpty()) {
+            lookupIndex = -1;
+            lookupCount.setText(R.string.chat_lookup_none);
+            return;
+        }
+        if (jumpToLatest || lookupIndex < 0 || lookupIndex >= lookupMatches.size()) {
+            lookupIndex = lookupMatches.size() - 1;
+        }
+        lookupCount.setText(getString(R.string.chat_lookup_count, lookupIndex + 1, lookupMatches.size()));
+        if (jumpToLatest) ensureMessageShown(lookupMatches.get(lookupIndex));
+    }
+
+    private void jumpLookup(int delta) {
+        if (lookupMatches.isEmpty()) return;
+        lookupIndex = (lookupIndex + delta + lookupMatches.size()) % lookupMatches.size();
+        lookupCount.setText(getString(R.string.chat_lookup_count, lookupIndex + 1, lookupMatches.size()));
+        ensureMessageShown(lookupMatches.get(lookupIndex));
+    }
+
+    private void ensureMessageShown(Sessions.Msg target) {
+        if (target == null) return;
+        int pos = ses.messages.indexOf(target);
+        if (pos < 0) return;
+        int neededBack = ses.messages.size() - pos + 2;
+        if (neededBack > shownBack) {
+            shownBack = neededBack;
+            found = target;
+            showAll();
+        } else {
+            found = target;
+            foundView = messageViews.get(target);
+        }
+        if (foundView != null) showFound();
+    }
+
+    // --------------------------------------------------------- sidebar groups & batch actions
+
+    private boolean closeSidebarSelection() {
+        boolean visible = wideMode ? sidebarHost.getVisibility() == View.VISIBLE : sidebarOpen;
+        return visible && sidebar != null && sidebar.endSelection();
+    }
+
+    private void confirmBatchDelete(java.util.List<Sessions.Session> chats) {
+        StringBuilder names = new StringBuilder();
+        int listed = Math.min(5, chats.size());
+        for (int i = 0; i < listed; i++) {
+            if (i > 0) names.append('\n');
+            names.append(ChatOrganization.snippet(chats.get(i).label(), ""));
+        }
+        if (listed < chats.size()) names.append('\n').append(getString(R.string.sidebar_selected_more, chats.size() - listed));
+        confirmSheet(this, getString(R.string.sidebar_batch_delete_title, chats.size()), names.toString(),
+                getString(R.string.main_delete_action), true, () -> {
+                    sidebar.endSelection();
+                    hub.delete(chats);
+                });
+    }
+
+    private void chooseChatGroup(Sessions.Session chat) {
+        java.util.List<Sessions.Group> groups = new java.util.ArrayList<>(hub.sessions.groups);
+        String[] labels = new String[groups.size() + 2];
+        labels[0] = getString(R.string.sidebar_no_group);
+        labels[labels.length - 1] = getString(R.string.sidebar_new_group);
+        int selected = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            labels[i + 1] = groups.get(i).name;
+            if (groups.get(i).id.equals(chat.groupId)) selected = i + 1;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.sidebar_move_group)
+                .setSingleChoiceItems(labels, selected, (dialog, position) -> {
+                    dialog.dismiss();
+                    if (position == labels.length - 1) groupNameDialog(null, chat);
+                    else hub.setChatGroup(chat, position == 0 ? null : groups.get(position - 1));
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void groupNameDialog(Sessions.Group existing, Sessions.Session chat) {
+        LinearLayout c = column(this);
+        c.addView(title(this, getString(existing == null ? R.string.sidebar_new_group : R.string.sidebar_rename_group), 18));
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setTextColor(TEXT);
+        name.setHintTextColor(MUTED);
+        name.setHint(R.string.sidebar_group_name_hint);
+        name.setBackground(outlined(this, BG, 12, OUTLINE, 1));
+        name.setPaddingRelative(dp(this, 12), dp(this, 12), dp(this, 12), dp(this, 12));
+        if (existing != null) name.setText(existing.name);
+        LinearLayout.LayoutParams np = full();
+        np.topMargin = dp(this, 12);
+        c.addView(name, np);
+        Button save = button(this, getString(R.string.chat_rename_save), true);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 50));
+        sp.topMargin = dp(this, 14);
+        c.addView(save, sp);
+        Dialog d = bottomSheet(this, c);
+        save.setOnClickListener(v -> {
+            String value = ChatOrganization.groupName(name.getText().toString());
+            if (value.isEmpty()) return;
+            d.dismiss();
+            if (existing == null) {
+                Sessions.Group created = hub.createGroup(value);
+                if (chat != null && created != null) hub.setChatGroup(chat, created);
+            } else {
+                hub.renameGroup(existing, value);
+            }
+        });
+        name.requestFocus();
+        d.show();
+    }
+
+    private void manageGroupSheet(Sessions.Group group) {
+        LinearLayout c = column(this);
+        c.addView(title(this, group.name, 18));
+        Dialog[] d = new Dialog[1];
+        View renameRow = floatingMenuRow(R.drawable.ms_edit, getString(R.string.sidebar_rename_group), TEXT, () -> {
+            d[0].dismiss();
+            groupNameDialog(group, null);
+        });
+        View deleteRow = floatingMenuRow(R.drawable.ms_delete, getString(R.string.sidebar_delete_group), ERR, () -> {
+            d[0].dismiss();
+            confirmSheet(this, getString(R.string.sidebar_delete_group),
+                    getString(R.string.sidebar_delete_group_body, group.name),
+                    getString(R.string.main_delete_action), true, () -> hub.deleteGroup(group));
+        });
+        c.addView(renameRow, full());
+        c.addView(deleteRow, full());
+        d[0] = bottomSheet(this, c);
+        d[0].show();
+    }
+
+    // --------------------------------------------------------- export reply note
+
+    private void exportReplySheet(String replyText) {
+        LinearLayout c = column(this);
+        c.addView(title(this, getString(R.string.chat_reply_export), 18));
+        Dialog[] d = new Dialog[1];
+        c.addView(floatingMenuRow(R.drawable.ms_description, getString(R.string.chat_reply_export_md), TEXT, () -> {
+            d[0].dismiss();
+            ReplyExport.markdown(this, ses.label(), replyText);
+        }), full());
+        c.addView(floatingMenuRow(R.drawable.ms_share, getString(R.string.chat_reply_export_pdf), ACCENT_TEXT, () -> {
+            d[0].dismiss();
+            ReplyExport.sharePdf(this, ses.label(), replyText, null);
+        }), full());
+        d[0] = bottomSheet(this, c);
+        d[0].show();
+    }
+
+    // --------------------------------------------------------- right multi-tab workspace
+
+    private void addWorkspacePane(LinearLayout split) {
+        FrameLayout divider = new FrameLayout(this);
+        divider.setBackgroundColor(BG);
+        divider.setFocusable(true);
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        divider.addView(line, new FrameLayout.LayoutParams(dp(this, 1), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        View handle = new View(this);
+        handle.setBackground(rounded(this, OUTLINE, 3));
+        divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 36), Gravity.CENTER));
+        final float[] drag = new float[2];
+        divider.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    drag[0] = e.getRawX();
+                    drag[1] = workspacePanel.getWidth();
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    int dir = split.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+                    resizeWorkspace(Math.round(drag[1] - dir * (e.getRawX() - drag[0])));
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        workspaceDivider = divider;
+        divider.setVisibility(View.GONE);
+        split.addView(divider, new LinearLayout.LayoutParams(dp(this, 12), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        workspacePanel = new WorkspacePanel(this, hub, new WorkspacePanel.Callbacks() {
+            @Override public Sessions.Session mainSession() { return ses; }
+            @Override public void onRequestPickDocument() { pickDocumentForWorkspace(); }
+            @Override public void onRequestNewWebsite() { openWebsiteDialog(); }
+            @Override public void onQuoteToMain(String text) {
+                if (!workspaceCanSplit) {
+                    workspaceOpen = false;
+                    layoutWorkspace();
+                } else if (workspaceExpanded) {
+                    workspaceExpanded = false;
+                    layoutWorkspace();
+                }
+                quote(text);
+            }
+            @Override public void onOpenCodeDialog(String code, String lang) { showCodeDialog(code, lang); }
+            @Override public void onToggleExpand() {
+                workspaceExpanded = !workspaceExpanded;
+                if (workspaceExpanded) {
+                    android.view.inputmethod.InputMethodManager kb = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                    if (kb != null) kb.hideSoftInputFromWindow(input.getWindowToken(), 0);
+                }
+                layoutWorkspace();
+            }
+            @Override public void onClosePanel() {
+                workspaceOpen = false;
+                workspaceExpanded = false;
+                layoutWorkspace();
+            }
+            @Override public void onTabsChanged(int count) {
+                if (workspaceBtn != null) {
+                    workspaceBtn.setImageTintList(ColorStateList.valueOf(workspaceOpen ? ACCENT_TEXT : (count > 0 ? TEXT : MUTED)));
+                }
+            }
+        });
+        workspacePanel.setVisibility(View.GONE);
+        split.addView(workspacePanel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
+        split.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) layoutWorkspace();
+        });
+    }
+
+    private void resizeWorkspace(int newWidth) {
+        requestedWorkspaceWidth = newWidth;
+        layoutWorkspace();
+        if (workspacePanel != null) requestedWorkspaceWidth = workspacePanel.getLayoutParams().width;
+    }
+
+    private void layoutWorkspace() {
+        if (chatSplit == null || workspacePanel == null) return;
+        int width = chatSplit.getWidth();
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels - (wideMode && sidebarOpen ? dp(this, 276) : 0);
+        }
+        int minPane = dp(this, 320);
+        int minChat = dp(this, 340);
+        int desired = requestedWorkspaceWidth > 0 ? requestedWorkspaceWidth : (int) (width * 0.46f);
+        int paneW = workspaceOpen ? DocumentPaneWidth.resolve(width, minPane, minChat, desired) : 0;
+        workspaceCanSplit = paneW > 0;
+        boolean fullPane = workspaceOpen && (workspaceExpanded || !workspaceCanSplit);
+
+        chatRoot.setVisibility(fullPane ? View.GONE : View.VISIBLE);
+        if (fullPane) {
+            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
+            workspaceDivider.setVisibility(View.GONE);
+            workspacePanel.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            workspacePanel.setVisibility(View.VISIBLE);
+        } else if (workspaceOpen) {
+            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            workspaceDivider.setVisibility(View.VISIBLE);
+            workspacePanel.setLayoutParams(new LinearLayout.LayoutParams(paneW, LinearLayout.LayoutParams.MATCH_PARENT));
+            workspacePanel.setVisibility(View.VISIBLE);
+        } else {
+            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            workspaceDivider.setVisibility(View.GONE);
+            workspacePanel.setVisibility(View.GONE);
+        }
+        workspacePanel.setExpanded(workspaceExpanded);
+        if (workspaceBtn != null) {
+            workspaceBtn.setImageTintList(ColorStateList.valueOf(
+                    workspaceOpen ? ACCENT_TEXT : (workspacePanel.hasTabs() ? TEXT : MUTED)));
+        }
+    }
+
+    private void toggleWorkspace() {
+        if (workspacePanel == null) return;
+        dismissModelPopup();
+        dismissChatMenu();
+        if (workspaceOpen) {
+            workspaceOpen = false;
+            workspaceExpanded = false;
+        } else {
+            workspaceOpen = true;
+            workspacePanel.ensureDefaultTab();
+        }
+        layoutWorkspace();
+    }
+
+    private void openSideChatWithFocus(String snippet) {
+        if (workspacePanel == null) return;
+        dismissModelPopup();
+        dismissChatMenu();
+        workspaceOpen = true;
+        workspacePanel.openOrFocusSideChat(snippet);
+        layoutWorkspace();
+    }
+
+    boolean openPreviewWebsite(String url) {
+        String address = PreviewAddress.explicit(url);
+        if (address == null || workspacePanel == null || isFinishing()) return false;
+        dismissModelPopup();
+        dismissChatMenu();
+        workspaceOpen = true;
+        workspacePanel.openWebsite(address);
+        layoutWorkspace();
+        return true;
+    }
+
+    private void openWebsiteDialog() {
+        LinearLayout c = column(this);
+        c.addView(title(this, getString(R.string.preview_website_dialog_title), 18));
+        EditText address = new EditText(this);
+        address.setSingleLine(true);
+        address.setTextColor(TEXT);
+        address.setHintTextColor(MUTED);
+        address.setHint(R.string.preview_website_hint);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setBackground(outlined(this, BG, 12, OUTLINE, 1));
+        address.setPaddingRelative(dp(this, 12), dp(this, 12), dp(this, 12), dp(this, 12));
+        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        LinearLayout.LayoutParams ap = full();
+        ap.topMargin = dp(this, 12);
+        c.addView(address, ap);
+        Button open = button(this, getString(R.string.preview_open_action), true);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 50));
+        bp.topMargin = dp(this, 14);
+        c.addView(open, bp);
+        Dialog d = bottomSheet(this, c);
+        Runnable go = () -> {
+            String url = PreviewAddress.fromInput(address.getText().toString());
+            if (url == null) {
+                Toast.makeText(this, R.string.preview_invalid_url, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            d.dismiss();
+            openPreviewWebsite(url);
+        };
+        open.setOnClickListener(v -> go.run());
+        address.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO
+                    || (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                go.run();
+                return true;
+            }
+            return false;
+        });
+        address.requestFocus();
+        d.show();
+    }
+
+    private void importDocumentPreview(android.net.Uri uri) {
+        final int request = ++documentPickRequest;
+        Toast.makeText(this, R.string.chat_adding, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                String name = (String) LinuxFiles.about(this, uri)[0];
+                if (DocumentPages.Format.of(name) == null) throw new IOException(getString(R.string.document_preview_error));
+                File previewFile;
+                String key;
+                try {
+                    String id = Attachments.importUri(this, uri);
+                    previewFile = Attachments.file(this, id);
+                    key = id;
+                } catch (Attachments.TooLarge tooLarge) {
+                    String safe = name.replaceAll("[^A-Za-z0-9._-]", "_");
+                    previewFile = new File(getCacheDir(), "preview-" + System.nanoTime() + "-" + safe);
+                    try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                         java.io.OutputStream out = new java.io.FileOutputStream(previewFile)) {
+                        if (in == null) throw new IOException(getString(R.string.document_preview_error));
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    key = previewFile.getAbsolutePath();
+                }
+                final File targetFile = previewFile;
+                final String targetKey = key;
+                final String targetName = name;
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest && workspacePanel != null) {
+                        workspaceOpen = true;
+                        workspacePanel.openDocument(targetKey, targetFile, targetName, null, 0,
+                                () -> openExternalDocument(uri, targetName));
+                        layoutWorkspace();
+                    }
+                });
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest) {
+                        String reason = e.getMessage();
+                        Toast.makeText(this, reason == null ? getString(R.string.document_preview_error) : reason,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "document-import").start();
+    }
+
+    private void openLinuxAttachment(String path) {
+        if (DocumentPages.Format.of(path) != null) openDocument(path);
+        else openFiles(path.substring(0, Math.max(1, path.lastIndexOf('/'))));
+    }
+
+    private void openDocument(String source) {
+        ++documentPickRequest;
+        if (workspacePanel == null) return;
+        boolean linux = source.startsWith("/");
+        File file;
+        try {
+            if (linux) {
+                file = FilePlaces.entry(this, ses.id, FilePlaces.fromLinux(this, source));
+                FilePlaces.Entry entry = FilePlaces.stat(file);
+                if (entry == null || !entry.regular) throw new IOException();
+            } else {
+                file = Attachments.file(this, source);
+            }
+            if (file == null || !file.isFile() || DocumentPages.Format.of(file.getName()) == null) throw new IOException();
+        } catch (IOException | SecurityException e) {
+            Toast.makeText(this, R.string.document_preview_error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        dismissModelPopup();
+        dismissChatMenu();
+        String name = linux ? file.getName() : Attachments.name(source);
+        String linuxChat = linux ? ses.id : null;
+        workspaceOpen = true;
+        workspacePanel.openDocument(source, file, name, linuxChat, 0, linux
+                ? () -> openExternalDocument(FilesProvider.linuxUri(file, linuxChat), name)
+                : () -> openExternalAttachment(source));
+        layoutWorkspace();
+    }
+
+    private boolean backFromWorkspace() {
+        if (!workspaceOpen || workspacePanel == null) return false;
+        if (workspacePanel.goBack()) return true;
+        if (workspaceExpanded) {
+            workspaceExpanded = false;
+            layoutWorkspace();
+            return true;
+        }
+        if (!workspaceCanSplit) {
+            workspaceOpen = false;
+            layoutWorkspace();
+            return true;
+        }
+        return false;
     }
 }

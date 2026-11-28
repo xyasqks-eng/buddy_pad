@@ -36,6 +36,7 @@ final class Sessions {
         boolean scheduled;
         /** A user message the user edited (issue #44): the chat marks it so. */
         boolean edited;
+        /** Starred/bookmarked message for quick lookup inside a long chat. */
         boolean starred;
 
         Msg(Bubble.Kind kind, String text) {
@@ -97,6 +98,8 @@ final class Sessions {
         boolean interrupted;
         /** Incognito: deleted, with what the agent kept of it, when Buddy starts again (see ChatHub). */
         boolean incognito;
+        /** Ephemeral side chat inside the right workspace panel: excluded from chat lists, bubble and notifications. */
+        boolean sideChat;
         /** This run may end quietly (a scheduled task's "only tell me when there's news"); quietSaid: it did. Runtime. */
         boolean quietRun, quietSaid;
         /** Linux tools: the agent may run commands and edit files in ~/.buddy/work (buddy-run's dev). Never on Play. */
@@ -125,6 +128,7 @@ final class Sessions {
         boolean cut;
         /** Pinned to the top of the chat list. */
         boolean pinned;
+        /** Optional sidebar group id; "" for ungrouped. */
         String groupId = "";
         /** Archived: out of the chat list (it has an Archived section), the bubble and sharing; its schedules still run. */
         boolean archived;
@@ -210,7 +214,7 @@ final class Sessions {
     final List<Group> groups = new ArrayList<>();
 
     Group group(String id) {
-        if (!id.isEmpty()) for (Group group : groups) if (id.equals(group.id)) return group;
+        if (id != null && !id.isEmpty()) for (Group group : groups) if (id.equals(group.id)) return group;
         return null;
     }
 
@@ -280,7 +284,7 @@ final class Sessions {
         if (all.isEmpty()) create(Prefs.backend(c));
         String cur = sp.getString("current", null);
         current = find(cur);
-        if (current == null) current = first();
+        if (current == null || current.sideChat) current = first();
         if (older) save(); // so they keep what Settings said now, whatever it says later
     }
 
@@ -304,9 +308,10 @@ final class Sessions {
         return s;
     }
 
-    /** The newest chat that isn't a helper (the bubble never lands on one by itself). */
+    /** The newest chat that isn't a helper or side chat (the bubble never lands on one by itself). */
     private Session first() {
-        for (Session s : all) if (s.parent.isEmpty()) return s;
+        for (Session s : all) if (s.parent.isEmpty() && !s.sideChat && !s.archived) return s;
+        for (Session s : all) if (s.parent.isEmpty() && !s.sideChat) return s;
         return all.get(0);
     }
 
@@ -369,8 +374,15 @@ final class Sessions {
             //noinspection ResultOfMethodCallIgnored
             file(id).delete();
         });
-        if (all.isEmpty()) create(s.backend);
-        if (current == s) current = first();
+        boolean hasMain = false;
+        for (Session item : all) {
+            if (item.parent.isEmpty() && !item.sideChat) {
+                hasMain = true;
+                break;
+            }
+        }
+        if (!hasMain) create(s.backend, current == s);
+        if (current == s || current == null || !all.contains(current)) current = first();
         saveOrder();
     }
 
@@ -387,7 +399,7 @@ final class Sessions {
     }
 
     boolean anyUnread() {
-        for (Session s : all) if (s.unread) return true;
+        for (Session s : all) if (!s.sideChat && s.unread) return true;
         return false;
     }
 
@@ -524,7 +536,7 @@ final class Sessions {
         }
         JSONObject o = new JSONObject().put("id", s.id).put("backend", s.backend).put("title", s.title).put("model", s.model)
                 .put("effort", s.effort).put("actual_model", s.actualModel).put("ctx_used", s.ctxUsed).put("ctx_window", s.ctxWindow)
-                .put("interrupted", s.interrupted).put("incognito", s.incognito).put("dev", s.dev).put("awake", s.awake).put("keep_files", s.keepFiles).put("folder", s.folder).put("background", s.background).put("approvals", s.approvals).put("handover", s.handover == null ? "" : s.handover).put("reseed", s.reseed)
+                .put("interrupted", s.interrupted).put("incognito", s.incognito).put("side_chat", s.sideChat).put("dev", s.dev).put("awake", s.awake).put("keep_files", s.keepFiles).put("folder", s.folder).put("background", s.background).put("approvals", s.approvals).put("handover", s.handover == null ? "" : s.handover).put("reseed", s.reseed)
                 .put("handover_model", s.handoverModel).put("handover_effort", s.handoverEffort)
                 .put("pinned", s.pinned).put("archived", s.archived).put("updated", s.updated).put("cut", s.cut).put("parent", s.parent).put("slot", s.slot).put("messages", msgs);
         if (!s.groupId.isEmpty()) o.put("chat_group", s.groupId);
@@ -562,6 +574,7 @@ final class Sessions {
         s.ctxWindow = o.optLong("ctx_window");
         s.interrupted = o.optBoolean("interrupted");
         s.incognito = o.optBoolean("incognito");
+        s.sideChat = o.optBoolean("side_chat");
         // a chat from before Linux tools were per chat gets what the one switch in Settings gave every chat
         older[0] |= !o.has("dev");
         s.dev = o.optBoolean("dev", Prefs.devMode(app));

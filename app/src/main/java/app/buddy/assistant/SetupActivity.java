@@ -1963,7 +1963,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     private java.util.List<Sessions.Session> archivedChats() {
         java.util.List<Sessions.Session> out = new java.util.ArrayList<>();
         for (Sessions.Session s : ChatHub.get(this).sessions.all) {
-            if (s.parent.isEmpty() && s.archived) out.add(s);
+            if (s.parent.isEmpty() && !s.sideChat && s.archived) out.add(s);
         }
         java.util.Collections.sort(out, (a, b) -> Long.compare(b.updated, a.updated));
         return out;

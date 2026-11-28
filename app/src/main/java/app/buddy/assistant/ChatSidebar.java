@@ -6,10 +6,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.view.inputmethod.EditorInfo;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -20,14 +20,18 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static app.buddy.assistant.Ui.*;
 
 /**
- * Collapsible sidebar with workspace shortcuts, chat groups, live filtering and selection.
+ * Collapsible sidebar inside ChatActivity built on pad23's clean aesthetic:
+ * Brand header + filter & batch-select circles, collapsible live filter pill (with global search shortcut),
+ * workspace shortcuts, Pinned / Groups / Recent / Archived sections, coral "New chat" pill + avatar settings.
  */
 final class ChatSidebar extends LinearLayout {
     interface Callbacks {
@@ -51,15 +55,20 @@ final class ChatSidebar extends LinearLayout {
     private final Callbacks cb;
     private final LinearLayout chatList;
     private final ImageView avatarBtn;
+    private final LinearLayout filterBar;
+    private final EditText filterInput;
+    private final ImageButton filterToggleBtn, selectToggleBtn;
+    private final LinearLayout normalBottom, batchBottom;
+    private final TextView batchCount;
+    private final ImageButton batchArchiveBtn, batchDeleteBtn;
+
     private String activeChatId = "";
-    private boolean showArchived, recentCollapsed;
+    private boolean showArchived;
+    private boolean filterOpen;
+    private boolean pinnedCollapsed;
+    private boolean recentCollapsed;
     private boolean selecting;
     private final Set<String> marked = new LinkedHashSet<>();
-    private final EditText filter;
-    private final ImageButton selectButton;
-    private final LinearLayout normalBar, batchBar;
-    private final TextView batchCount;
-    private final ImageButton batchArchive, batchDelete;
 
     ChatSidebar(Context ctx, ChatHub hub, Callbacks cb) {
         super(ctx);
@@ -71,118 +80,242 @@ final class ChatSidebar extends LinearLayout {
         setBackgroundColor(CARD);
         setClickable(true);
 
+        // Top bar: Buddy title + filter toggle + batch select toggle
         LinearLayout top = row(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPaddingRelative(dp(ctx, 16), dp(ctx, 9), dp(ctx, 10), dp(ctx, 2));
-        TextView brand = title(ctx, "Buddy", 17);
-        brand.setTypeface(sans(ctx, 650));
+        top.setPaddingRelative(dp(ctx, 18), dp(ctx, 14), dp(ctx, 12), dp(ctx, 8));
+
+        TextView brand = title(ctx, "Buddy", 20);
+        brand.setTypeface(sans(ctx, 700));
         top.addView(brand, weight1());
-        top.addView(action(R.drawable.ms_search, R.string.search_title, cb::onSearch),
-                new LayoutParams(dp(ctx, 38), dp(ctx, 38)));
+
+        filterToggleBtn = circleIconBtn(R.drawable.ms_search, ctx.getString(R.string.sidebar_filter_chats), this::toggleFilterBar);
+        LayoutParams flp = new LayoutParams(dp(ctx, 36), dp(ctx, 36));
+        flp.setMarginEnd(dp(ctx, 6));
+        top.addView(filterToggleBtn, flp);
+
+        selectToggleBtn = circleIconBtn(R.drawable.ms_checklist, ctx.getString(R.string.sidebar_select), this::toggleSelection);
+        top.addView(selectToggleBtn, new LayoutParams(dp(ctx, 36), dp(ctx, 36)));
         addView(top, full());
 
-        LinearLayout start = shortcutRow(R.drawable.ms_edit, ctx.getString(R.string.sidebar_new_chat), cb::onQuickNewChat);
-        start.setOnLongClickListener(v -> {
-            cb.onPickAgentNewChat();
-            return true;
-        });
-        LayoutParams startLp = full();
-        startLp.setMargins(dp(ctx, 7), 0, dp(ctx, 7), dp(ctx, 4));
-        addView(start, startLp);
+        // Collapsible pill filter bar + global full-text search chip
+        filterBar = row(ctx);
+        filterBar.setGravity(Gravity.CENTER_VERTICAL);
+        filterBar.setBackground(outlined(ctx, CARD2, 18, OUTLINE, 1));
+        filterBar.setPaddingRelative(dp(ctx, 12), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2));
+        filterBar.addView(icon(ctx, R.drawable.ms_search, MUTED, 15));
 
-        LinearLayout searchRow = row(ctx);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        searchRow.setPaddingRelative(dp(ctx, 12), 0, dp(ctx, 9), dp(ctx, 6));
-        filter = new EditText(ctx);
-        filter.setSingleLine(true);
-        filter.setTextColor(TEXT);
-        filter.setHintTextColor(MUTED);
-        filter.setTextSize(13);
-        filter.setHint(R.string.sidebar_filter_chats);
-        filter.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        filter.setPaddingRelative(dp(ctx, 10), 0, dp(ctx, 8), 0);
-        filter.setBackground(rounded(ctx, BG, 9));
-        searchRow.addView(filter, new LayoutParams(0, dp(ctx, 34), 1));
-        selectButton = action(R.drawable.ms_checklist, R.string.sidebar_select, this::toggleSelection);
-        LayoutParams selectLp = new LayoutParams(dp(ctx, 36), dp(ctx, 36));
-        selectLp.setMarginStart(dp(ctx, 4));
-        searchRow.addView(selectButton, selectLp);
-        addView(searchRow, full());
-        setFocusableInTouchMode(true);
-        requestFocus();
-
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setVerticalScrollBarEnabled(false);
-        chatList = column(ctx);
-        chatList.setPaddingRelative(0, dp(ctx, 2), 0, dp(ctx, 10));
-        scroll.addView(chatList);
-        addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-
-        View footerLine = new View(ctx);
-        footerLine.setBackgroundColor(LINE);
-        addView(footerLine, new LayoutParams(LayoutParams.MATCH_PARENT, dp(ctx, 1)));
-        normalBar = row(ctx);
-        normalBar.setGravity(Gravity.CENTER_VERTICAL);
-        normalBar.setPaddingRelative(dp(ctx, 12), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6));
-        FrameLayout avatarWrap = new FrameLayout(ctx);
-        avatarWrap.setBackground(rounded(ctx, CARD2, 18));
-        avatarWrap.setClipToOutline(true);
-        avatarWrap.setContentDescription(ctx.getString(R.string.sidebar_settings));
-        avatarWrap.setTooltipText(ctx.getString(R.string.sidebar_settings));
-        avatarBtn = new ImageView(ctx);
-        avatarBtn.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Face.set(avatarBtn, R.drawable.bubble_face);
-        avatarWrap.addView(avatarBtn, new FrameLayout.LayoutParams(-1, -1));
-        avatarWrap.setOnClickListener(v -> cb.onSettings());
-        normalBar.addView(avatarWrap, new LayoutParams(dp(ctx, 34), dp(ctx, 34)));
-        normalBar.addView(new View(ctx), new LayoutParams(0, 1, 1));
-        normalBar.addView(action(R.drawable.ms_folder, R.string.sidebar_files, cb::onFiles),
-                new LayoutParams(dp(ctx, 36), dp(ctx, 36)));
-        normalBar.addView(action(R.drawable.ms_schedule, R.string.sidebar_schedules, cb::onSchedules),
-                new LayoutParams(dp(ctx, 36), dp(ctx, 36)));
-        normalBar.addView(action(R.drawable.ms_notifications, R.string.sidebar_rules, cb::onRules),
-                new LayoutParams(dp(ctx, 36), dp(ctx, 36)));
-        addView(normalBar, full());
-
-        batchBar = row(ctx);
-        batchBar.setGravity(Gravity.CENTER_VERTICAL);
-        batchBar.setPaddingRelative(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 14));
-        batchCount = text(ctx, "", 13, TEXT);
-        batchBar.addView(batchCount, weight1());
-        batchArchive = action(R.drawable.ms_archive, R.string.chat_menu_archive, () -> {
-            List<Sessions.Session> items = selectedChats();
-            if (items.isEmpty()) return;
-            cb.onBatchArchive(items, !showArchived);
-        });
-        batchBar.addView(batchArchive, new LayoutParams(dp(ctx, 42), dp(ctx, 44)));
-        batchDelete = action(R.drawable.ms_delete, R.string.main_delete_action, () -> {
-            List<Sessions.Session> items = selectedChats();
-            if (!items.isEmpty()) cb.onBatchDelete(items);
-        });
-        batchBar.addView(batchDelete, new LayoutParams(dp(ctx, 42), dp(ctx, 44)));
-        batchBar.setVisibility(GONE);
-        addView(batchBar, full());
-
-        filter.addTextChangedListener(new TextWatcher() {
+        filterInput = new EditText(ctx);
+        filterInput.setSingleLine(true);
+        filterInput.setBackground(null);
+        filterInput.setTextColor(TEXT);
+        filterInput.setHintTextColor(MUTED);
+        filterInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        filterInput.setHint(R.string.sidebar_filter_chats);
+        filterInput.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        filterInput.setPaddingRelative(dp(ctx, 8), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+        filterInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { render(); }
             @Override public void afterTextChanged(Editable s) {}
         });
+        filterBar.addView(filterInput, weight1());
+
+        TextView globalBtn = text(ctx, ctx.getString(R.string.sidebar_global_search), 11, ACCENT_TEXT);
+        globalBtn.setTypeface(sans(ctx, 500));
+        globalBtn.setPaddingRelative(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4));
+        globalBtn.setBackground(rounded(ctx, ACCENT_SOFT, 12));
+        globalBtn.setOnClickListener(v -> {
+            finishFiltering();
+            cb.onSearch();
+        });
+        filterBar.addView(globalBtn, wrap());
+
+        ImageButton clearFilter = new ImageButton(ctx);
+        clearFilter.setImageResource(R.drawable.ms_close);
+        clearFilter.setImageTintList(ColorStateList.valueOf(MUTED));
+        clearFilter.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        clearFilter.setPadding(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+        clearFilter.setBackgroundResource(ripple(ctx, true));
+        clearFilter.setContentDescription(ctx.getString(android.R.string.cancel));
+        clearFilter.setOnClickListener(v -> {
+            filterInput.setText("");
+            setFilterOpen(false);
+        });
+        filterBar.addView(clearFilter, new LayoutParams(dp(ctx, 28), dp(ctx, 28)));
+
+        filterBar.setVisibility(GONE);
+        LayoutParams fbp = full();
+        fbp.setMargins(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 8));
+        addView(filterBar, fbp);
+
+        // Scrollable area: compact shortcuts + Pinned + Groups + Recent + Archived
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+
+        LinearLayout content = column(ctx);
+        content.setPaddingRelative(0, dp(ctx, 2), 0, dp(ctx, 12));
+
+        content.addView(shortcutRow(R.drawable.ms_folder, ctx.getString(R.string.sidebar_files), cb::onFiles), full());
+        content.addView(shortcutRow(R.drawable.ms_schedule, ctx.getString(R.string.sidebar_schedules), cb::onSchedules), full());
+        content.addView(shortcutRow(R.drawable.ms_notifications, ctx.getString(R.string.sidebar_rules), cb::onRules), full());
+
+        View sep = new View(ctx);
+        sep.setBackgroundColor(LINE);
+        LayoutParams sp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(ctx, 1));
+        sp.setMargins(dp(ctx, 16), dp(ctx, 10), dp(ctx, 16), dp(ctx, 6));
+        content.addView(sep, sp);
+
+        chatList = column(ctx);
+        content.addView(chatList, full());
+
+        sv.addView(content);
+        addView(sv, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+
+        // Normal bottom bar: coral "New chat" pill (left) + round avatar/settings button (right)
+        normalBottom = row(ctx);
+        normalBottom.setGravity(Gravity.CENTER_VERTICAL);
+        normalBottom.setPaddingRelative(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 14));
+
+        LinearLayout newBtn = row(ctx);
+        newBtn.setGravity(Gravity.CENTER_VERTICAL);
+        newBtn.setPaddingRelative(dp(ctx, 16), 0, dp(ctx, 20), 0);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(ACCENT);
+        pillBg.setCornerRadius(dp(ctx, 22));
+        newBtn.setBackground(pillBg);
+        newBtn.setElevation(dp(ctx, 3));
+        newBtn.addView(icon(ctx, R.drawable.ms_edit, ON_ACCENT, 18));
+        TextView newTxt = title(ctx, ctx.getString(R.string.sidebar_new_chat), 14);
+        newTxt.setTextColor(ON_ACCENT);
+        newTxt.setPaddingRelative(dp(ctx, 8), 0, 0, 0);
+        newBtn.addView(newTxt);
+        newBtn.setOnClickListener(v -> cb.onQuickNewChat());
+        newBtn.setOnLongClickListener(v -> {
+            cb.onPickAgentNewChat();
+            return true;
+        });
+        normalBottom.addView(newBtn, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(ctx, 44)));
+
+        normalBottom.addView(new View(ctx), new LayoutParams(0, 1, 1));
+
+        FrameLayout avatarWrap = new FrameLayout(ctx);
+        avatarWrap.setBackground(circleButtonBg());
+        avatarWrap.setClipToOutline(true);
+        avatarBtn = new ImageView(ctx);
+        avatarBtn.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarBtn.setContentDescription(ctx.getString(R.string.sidebar_settings));
+        Face.set(avatarBtn, R.drawable.bubble_face);
+        avatarWrap.addView(avatarBtn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        avatarWrap.setOnClickListener(v -> cb.onSettings());
+        normalBottom.addView(avatarWrap, new LayoutParams(dp(ctx, 42), dp(ctx, 42)));
+        addView(normalBottom, full());
+
+        // Batch bottom bar: count + archive + delete + done
+        batchBottom = row(ctx);
+        batchBottom.setGravity(Gravity.CENTER_VERTICAL);
+        batchBottom.setPaddingRelative(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 14));
+        batchBottom.setBackgroundColor(CARD2);
+        batchCount = text(ctx, "", 13, TEXT);
+        batchCount.setTypeface(sans(ctx, 600));
+        batchBottom.addView(batchCount, weight1());
+
+        batchArchiveBtn = iconButton(ctx, R.drawable.ms_archive, ctx.getString(R.string.chat_menu_archive), TEXT2);
+        batchArchiveBtn.setBackgroundResource(ripple(ctx, true));
+        batchArchiveBtn.setOnClickListener(v -> {
+            List<Sessions.Session> items = selectedChats();
+            if (!items.isEmpty()) cb.onBatchArchive(items, !showArchived);
+        });
+        batchBottom.addView(batchArchiveBtn, new LayoutParams(dp(ctx, 38), dp(ctx, 38)));
+
+        batchDeleteBtn = iconButton(ctx, R.drawable.ms_delete, ctx.getString(R.string.main_delete_action), ERR);
+        batchDeleteBtn.setBackgroundResource(ripple(ctx, true));
+        batchDeleteBtn.setOnClickListener(v -> {
+            List<Sessions.Session> items = selectedChats();
+            if (!items.isEmpty()) cb.onBatchDelete(items);
+        });
+        batchBottom.addView(batchDeleteBtn, new LayoutParams(dp(ctx, 38), dp(ctx, 38)));
+
+        TextView doneBtn = text(ctx, ctx.getString(R.string.sidebar_done_selecting), 13, ACCENT_TEXT);
+        doneBtn.setTypeface(sans(ctx, 600));
+        doneBtn.setPaddingRelative(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
+        doneBtn.setBackground(rounded(ctx, ACCENT_SOFT, 14));
+        doneBtn.setOnClickListener(v -> endSelection());
+        LayoutParams dbp = wrap();
+        dbp.setMarginStart(dp(ctx, 6));
+        batchBottom.addView(doneBtn, dbp);
+        batchBottom.setVisibility(GONE);
+        addView(batchBottom, full());
     }
 
-    private ImageButton action(int drawable, int label, Runnable tap) {
-        String description = ctx.getString(label);
-        ImageButton button = iconButton(ctx, drawable, description, MUTED);
-        button.setTooltipText(description);
-        button.setOnClickListener(v -> tap.run());
-        return button;
+    private ImageButton circleIconBtn(int drawable, String desc, Runnable onTap) {
+        ImageButton btn = new ImageButton(ctx);
+        btn.setImageResource(drawable);
+        btn.setImageTintList(ColorStateList.valueOf(TEXT));
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setPaddingRelative(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8));
+        btn.setBackground(circleButtonBg());
+        btn.setContentDescription(desc);
+        btn.setTooltipText(desc);
+        btn.setOnClickListener(v -> onTap.run());
+        return btn;
+    }
+
+    private GradientDrawable circleButtonBg() {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(CARD2);
+        d.setStroke(dp(ctx, 1), OUTLINE);
+        return d;
+    }
+
+    private LinearLayout shortcutRow(int iconRes, String label, Runnable onTap) {
+        LinearLayout r = row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(ctx, 14), dp(ctx, 9), dp(ctx, 14), dp(ctx, 9));
+        r.setBackgroundResource(ripple(ctx, false));
+        r.addView(icon(ctx, iconRes, TEXT2, 18));
+        TextView tv = text(ctx, label, 14, TEXT);
+        tv.setTypeface(sans(ctx, 500));
+        tv.setPaddingRelative(dp(ctx, 12), 0, 0, 0);
+        tv.setSingleLine(true);
+        r.addView(tv, weight1());
+        r.setOnClickListener(v -> onTap.run());
+        LayoutParams lp = full();
+        lp.leftMargin = lp.rightMargin = dp(ctx, 6);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private void toggleFilterBar() {
+        if (filterOpen && filterInput.getText().length() == 0) {
+            setFilterOpen(false);
+        } else if (!filterOpen) {
+            setFilterOpen(true);
+        } else {
+            filterInput.setText("");
+            setFilterOpen(false);
+        }
+    }
+
+    private void setFilterOpen(boolean open) {
+        filterOpen = open;
+        filterBar.setVisibility(open ? VISIBLE : GONE);
+        filterToggleBtn.setImageTintList(ColorStateList.valueOf(open ? ACCENT_TEXT : TEXT));
+        if (open) {
+            filterInput.requestFocus();
+        } else {
+            finishFiltering();
+        }
+        render();
     }
 
     void finishFiltering() {
-        if (!filter.hasFocus()) return;
-        android.view.inputmethod.InputMethodManager keyboard = ctx.getSystemService(android.view.inputmethod.InputMethodManager.class);
-        if (keyboard != null) keyboard.hideSoftInputFromWindow(filter.getWindowToken(), 0);
-        filter.clearFocus();
+        if (!filterInput.hasFocus()) return;
+        android.view.inputmethod.InputMethodManager kb = ctx.getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (kb != null) kb.hideSoftInputFromWindow(filterInput.getWindowToken(), 0);
+        filterInput.clearFocus();
     }
 
     private void toggleSelection() {
@@ -202,70 +335,34 @@ final class ChatSidebar extends LinearLayout {
     private List<Sessions.Session> selectedChats() {
         List<Sessions.Session> selected = new ArrayList<>();
         for (Sessions.Session chat : hub.sessions.all) {
-            if (marked.contains(chat.id) && chat.archived == showArchived && chat.parent.isEmpty()) selected.add(chat);
+            if (!chat.parent.isEmpty() || chat.sideChat) continue;
+            if (marked.contains(chat.id) && chat.archived == showArchived) selected.add(chat);
         }
         return selected;
     }
 
-    private void updateSelection() {
+    private void updateSelectionBar() {
         int count = selectedChats().size();
-        normalBar.setVisibility(selecting ? GONE : VISIBLE);
-        batchBar.setVisibility(selecting ? VISIBLE : GONE);
-        selectButton.setImageResource(selecting ? R.drawable.ms_close : R.drawable.ms_checklist);
-        String selectLabel = ctx.getString(selecting ? R.string.sidebar_done_selecting : R.string.sidebar_select);
-        selectButton.setContentDescription(selectLabel);
-        selectButton.setTooltipText(selectLabel);
+        normalBottom.setVisibility(selecting ? GONE : VISIBLE);
+        batchBottom.setVisibility(selecting ? VISIBLE : GONE);
+        selectToggleBtn.setImageResource(selecting ? R.drawable.ms_close : R.drawable.ms_checklist);
+        selectToggleBtn.setImageTintList(ColorStateList.valueOf(selecting ? ACCENT_TEXT : TEXT));
+        String tip = ctx.getString(selecting ? R.string.sidebar_done_selecting : R.string.sidebar_select);
+        selectToggleBtn.setContentDescription(tip);
+        selectToggleBtn.setTooltipText(tip);
         batchCount.setText(ctx.getString(R.string.sidebar_selected_count, count));
-        String archiveLabel = ctx.getString(showArchived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive);
-        batchArchive.setContentDescription(archiveLabel);
-        batchArchive.setTooltipText(archiveLabel);
-        batchArchive.setEnabled(count > 0);
-        batchDelete.setEnabled(count > 0);
-        batchArchive.setAlpha(count > 0 ? 1f : .35f);
-        batchDelete.setAlpha(count > 0 ? 1f : .35f);
+        String archLabel = ctx.getString(showArchived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive);
+        batchArchiveBtn.setContentDescription(archLabel);
+        batchArchiveBtn.setTooltipText(archLabel);
+        batchArchiveBtn.setEnabled(count > 0);
+        batchDeleteBtn.setEnabled(count > 0);
+        batchArchiveBtn.setAlpha(count > 0 ? 1f : 0.35f);
+        batchDeleteBtn.setAlpha(count > 0 ? 1f : 0.35f);
     }
 
-    private void select(Sessions.Session chat) {
+    private void toggleMark(Sessions.Session chat) {
         if (!marked.add(chat.id)) marked.remove(chat.id);
         render();
-    }
-
-    private LinearLayout groupHeader(Sessions.Group group, int count, boolean open) {
-        LinearLayout item = shortcutRow(R.drawable.ms_folder, group.name, () -> {
-            hub.sessions.changeGroup(group, group.name, open);
-            render();
-        });
-        item.setOnLongClickListener(v -> {
-            cb.onManageGroup(group);
-            return true;
-        });
-        if (count > 0) item.addView(text(ctx, Integer.toString(count), 11, MUTED));
-        ImageView caret = icon(ctx, open ? R.drawable.ms_expand_more : R.drawable.ms_chevron_right, MUTED, 14);
-        LayoutParams caretLp = new LayoutParams(dp(ctx, 14), dp(ctx, 14));
-        caretLp.setMarginStart(dp(ctx, 4));
-        item.addView(caret, caretLp);
-        ImageButton menu = action(R.drawable.ms_more_vert, R.string.sidebar_manage_group, () -> cb.onManageGroup(group));
-        item.addView(menu, new LayoutParams(dp(ctx, 32), dp(ctx, 32)));
-        return item;
-    }
-
-    private LinearLayout shortcutRow(int iconRes, String label, Runnable onTap) {
-        LinearLayout r = row(ctx);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPaddingRelative(dp(ctx, 9), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4));
-        r.setMinimumHeight(dp(ctx, 34));
-        r.setBackgroundResource(ripple(ctx, false));
-        r.addView(icon(ctx, iconRes, TEXT2, 18));
-        TextView tv = text(ctx, label, 14, TEXT);
-        tv.setTypeface(sans(ctx, 500));
-        tv.setPaddingRelative(dp(ctx, 12), 0, 0, 0);
-        tv.setSingleLine(true);
-        r.addView(tv, weight1());
-        r.setOnClickListener(v -> onTap.run());
-        LayoutParams lp = full();
-        lp.leftMargin = lp.rightMargin = dp(ctx, 6);
-        r.setLayoutParams(lp);
-        return r;
     }
 
     void setActiveChat(String chatId) {
@@ -289,93 +386,124 @@ final class ChatSidebar extends LinearLayout {
         Face.set(avatarBtn, R.drawable.bubble_face);
         chatList.removeAllViews();
 
-        String query = filter.getText().toString().trim();
+        String query = filterInput.getText().toString().trim();
         boolean filtering = !query.isEmpty();
+
         List<Sessions.Session> pinned = new ArrayList<>();
         List<Sessions.Session> recent = new ArrayList<>();
         List<Sessions.Session> archived = new ArrayList<>();
-        java.util.Map<Sessions.Group, List<Sessions.Session>> grouped = new java.util.LinkedHashMap<>();
-        for (Sessions.Group group : hub.sessions.groups) grouped.put(group, new ArrayList<>());
-        int archiveCount = 0;
-        for (Sessions.Session chat : hub.sessions.all) {
-            if (!chat.parent.isEmpty()) continue;
-            Sessions.Group group = hub.sessions.group(chat.groupId);
-            if (chat.archived) archiveCount++;
-            if (filtering && !ChatOrganization.matches(query, chat.label(), group == null ? "" : group.name)) continue;
-            if (chat.archived) {
-                archived.add(chat);
+        Map<Sessions.Group, List<Sessions.Session>> grouped = new LinkedHashMap<>();
+        for (Sessions.Group g : hub.sessions.groups) grouped.put(g, new ArrayList<>());
+
+        int totalArchived = 0;
+        for (Sessions.Session s : hub.sessions.all) {
+            if (!s.parent.isEmpty() || s.sideChat) continue;
+            Sessions.Group g = hub.sessions.group(s.groupId);
+            if (s.archived) totalArchived++;
+            if (filtering && !ChatOrganization.matches(query, s.label(), g == null ? "" : g.name)) continue;
+            if (s.archived) {
+                archived.add(s);
+            } else if (s.pinned) {
+                pinned.add(s);
+            } else if (g != null) {
+                grouped.get(g).add(s);
             } else {
-                if (chat.pinned) pinned.add(chat);
-                if (group != null) grouped.get(group).add(chat);
-                else if (!chat.pinned) recent.add(chat);
+                recent.add(s);
             }
         }
-        java.util.Comparator<Sessions.Session> order = (a, b) -> Long.compare(b.updated, a.updated);
-        Collections.sort(pinned, order);
-        Collections.sort(recent, order);
-        Collections.sort(archived, order);
-        if (showArchived && archiveCount == 0) {
+        Collections.sort(pinned, (a, b) -> Long.compare(b.updated, a.updated));
+        Collections.sort(recent, (a, b) -> Long.compare(b.updated, a.updated));
+        Collections.sort(archived, (a, b) -> Long.compare(b.updated, a.updated));
+        for (List<Sessions.Session> list : grouped.values()) {
+            Collections.sort(list, (a, b) -> Long.compare(b.updated, a.updated));
+        }
+
+        if (showArchived && totalArchived == 0) {
             showArchived = false;
             marked.clear();
         }
-        updateSelection();
+        updateSelectionBar();
 
         if (showArchived) {
-            chatList.addView(shortcutRow(R.drawable.ms_arrow_back, ctx.getString(R.string.main_archived_back),
-                    () -> setShowArchived(false)), full());
-            for (Sessions.Session chat : archived) chatList.addView(chatRow(chat));
-            if (archived.isEmpty()) chatList.addView(sectionHeader(ctx.getString(R.string.sidebar_no_matches)), full());
+            LinearLayout back = row(ctx);
+            back.setGravity(Gravity.CENTER_VERTICAL);
+            back.setPaddingRelative(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));
+            back.setBackgroundResource(ripple(ctx, false));
+            back.addView(icon(ctx, R.drawable.ms_arrow_back, TEXT2, 18));
+            TextView backLabel = text(ctx, ctx.getString(R.string.main_archived_back), 14, TEXT);
+            backLabel.setTypeface(sans(ctx, 500));
+            backLabel.setPaddingRelative(dp(ctx, 10), 0, dp(ctx, 8), 0);
+            back.addView(backLabel, weight1());
+            back.addView(text(ctx, String.valueOf(archived.size()), 12, MUTED));
+            back.setOnClickListener(v -> {
+                showArchived = false;
+                marked.clear();
+                render();
+            });
+            LayoutParams blp = full();
+            blp.leftMargin = blp.rightMargin = dp(ctx, 6);
+            chatList.addView(back, blp);
+
+            chatList.addView(sectionHeader(ctx.getString(R.string.main_section_archived, archived.size()), false, null, null), full());
+            for (Sessions.Session s : archived) chatList.addView(chatRow(s, false));
+            if (archived.isEmpty() && filtering) emptyFilterHint(query);
             return;
         }
 
         if (!pinned.isEmpty()) {
-            chatList.addView(sectionHeader(ctx.getString(R.string.sidebar_pinned)), full());
-            for (Sessions.Session chat : pinned) chatList.addView(chatRow(chat));
+            chatList.addView(sectionHeader(ctx.getString(R.string.sidebar_pinned),
+                    !filtering && pinnedCollapsed,
+                    filtering ? null : () -> {
+                        pinnedCollapsed = !pinnedCollapsed;
+                        render();
+                    }, null), full());
+            if (filtering || !pinnedCollapsed) {
+                for (Sessions.Session s : pinned) chatList.addView(chatRow(s, false));
+            }
         }
 
-        if (filtering) grouped.entrySet().removeIf(entry -> entry.getValue().isEmpty()
-                && !ChatOrganization.matches(query, entry.getKey().name));
-        if (!grouped.isEmpty() || !filtering && !selecting) {
-            LinearLayout heading = row(ctx);
-            heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.addView(sectionHeader(ctx.getString(R.string.sidebar_groups)), weight1());
-            if (!filtering && !selecting) {
-                ImageButton add = action(R.drawable.ms_add, R.string.sidebar_new_group, cb::onNewGroup);
-                LayoutParams addLp = new LayoutParams(dp(ctx, 32), dp(ctx, 30));
-                addLp.setMarginEnd(dp(ctx, 9));
-                heading.addView(add, addLp);
-            }
-            chatList.addView(heading, full());
-        }
-        for (java.util.Map.Entry<Sessions.Group, List<Sessions.Session>> entry : grouped.entrySet()) {
-            Sessions.Group group = entry.getKey();
-            List<Sessions.Session> chats = entry.getValue();
-            boolean open = !group.collapsed || filtering;
-            chatList.addView(groupHeader(group, chats.size(), open), full());
+        // Groups ("项目 / 分组") section with "+" button
+        LinearLayout groupsHead = row(ctx);
+        groupsHead.setGravity(Gravity.CENTER_VERTICAL);
+        groupsHead.setPaddingRelative(dp(ctx, 18), dp(ctx, 10), dp(ctx, 10), dp(ctx, 4));
+        TextView gTitle = text(ctx, ctx.getString(R.string.sidebar_groups), 12, MUTED);
+        gTitle.setTypeface(sans(ctx, 500));
+        groupsHead.addView(gTitle, weight1());
+        ImageButton addGroupBtn = iconButton(ctx, R.drawable.ms_add, ctx.getString(R.string.sidebar_new_group), MUTED);
+        addGroupBtn.setBackgroundResource(ripple(ctx, true));
+        addGroupBtn.setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5));
+        addGroupBtn.setOnClickListener(v -> cb.onNewGroup());
+        groupsHead.addView(addGroupBtn, new LayoutParams(dp(ctx, 28), dp(ctx, 28)));
+        chatList.addView(groupsHead, full());
+
+        for (Map.Entry<Sessions.Group, List<Sessions.Session>> entry : grouped.entrySet()) {
+            Sessions.Group g = entry.getKey();
+            List<Sessions.Session> items = entry.getValue();
+            if (filtering && items.isEmpty() && !ChatOrganization.matches(query, g.name)) continue;
+            boolean open = filtering || !g.collapsed;
+            chatList.addView(groupRow(g, items.size(), open), full());
             if (open) {
-                Collections.sort(chats, order);
-                for (Sessions.Session chat : chats) chatList.addView(chatRow(chat));
+                for (Sessions.Session s : items) chatList.addView(chatRow(s, true));
             }
         }
+
         if (!recent.isEmpty()) {
-            LinearLayout heading = row(ctx);
-            heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.setBackgroundResource(ripple(ctx, false));
-            heading.addView(sectionHeader(ctx.getString(R.string.sidebar_recent)));
-            boolean open = filtering || !recentCollapsed;
-            heading.addView(icon(ctx, open ? R.drawable.ms_expand_more : R.drawable.ms_chevron_right, MUTED, 14));
-            heading.setOnClickListener(v -> {
-                if (filtering) return;
-                recentCollapsed = !recentCollapsed;
-                render();
-            });
-            chatList.addView(heading, full());
-            if (open) for (Sessions.Session chat : recent) chatList.addView(chatRow(chat));
+            chatList.addView(sectionHeader(ctx.getString(R.string.sidebar_recent),
+                    !filtering && recentCollapsed,
+                    filtering ? null : () -> {
+                        recentCollapsed = !recentCollapsed;
+                        render();
+                    }, null), full());
+            if (filtering || !recentCollapsed) {
+                for (Sessions.Session s : recent) chatList.addView(chatRow(s, false));
+            }
         }
-        if (filtering && pinned.isEmpty() && recent.isEmpty() && grouped.isEmpty() && archived.isEmpty()) {
-            chatList.addView(sectionHeader(ctx.getString(R.string.sidebar_no_matches)), full());
+
+        if (filtering && pinned.isEmpty() && recent.isEmpty() && chatList.getChildCount() <= 1) {
+            emptyFilterHint(query);
         }
-        if ((!filtering && archiveCount > 0) || !archived.isEmpty()) {
+
+        if (totalArchived > 0 && !filtering) {
             View sep = new View(ctx);
             sep.setBackgroundColor(LINE);
             LayoutParams sp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(ctx, 1));
@@ -387,13 +515,15 @@ final class ChatSidebar extends LinearLayout {
             arch.setPaddingRelative(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));
             arch.setBackgroundResource(ripple(ctx, false));
             arch.addView(icon(ctx, R.drawable.ms_archive, MUTED, 17));
-            TextView archLabel = text(ctx, ctx.getString(R.string.main_section_archived, filtering ? archived.size() : archiveCount), 14, TEXT2);
+            TextView archLabel = text(ctx, ctx.getString(R.string.main_section_archived, totalArchived), 14, TEXT2);
             archLabel.setSingleLine(true);
             archLabel.setPaddingRelative(dp(ctx, 12), 0, dp(ctx, 6), 0);
             arch.addView(archLabel, weight1());
             arch.addView(icon(ctx, R.drawable.ms_chevron_right, MUTED, 18));
             arch.setOnClickListener(v -> {
-                setShowArchived(true);
+                showArchived = true;
+                marked.clear();
+                render();
             });
             LayoutParams alp = full();
             alp.leftMargin = alp.rightMargin = dp(ctx, 6);
@@ -401,53 +531,121 @@ final class ChatSidebar extends LinearLayout {
         }
     }
 
-    private TextView sectionHeader(String label) {
+    private void emptyFilterHint(String query) {
+        TextView tv = text(ctx, ctx.getString(R.string.search_none, query), 13, MUTED);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPaddingRelative(dp(ctx, 16), dp(ctx, 18), dp(ctx, 16), dp(ctx, 18));
+        chatList.addView(tv, full());
+    }
+
+    private LinearLayout sectionHeader(String label, boolean collapsed, Runnable onToggle, View trailing) {
+        LinearLayout r = row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(ctx, 18), dp(ctx, 10), dp(ctx, 14), dp(ctx, 6));
         TextView tv = new TextView(ctx);
         tv.setText(label);
         tv.setTextColor(MUTED);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setTypeface(sans(ctx, 500));
-        tv.setPaddingRelative(dp(ctx, 16), dp(ctx, 9), dp(ctx, 5), dp(ctx, 5));
-        return tv;
+        r.addView(tv, weight1());
+        if (onToggle != null) {
+            r.addView(icon(ctx, collapsed ? R.drawable.ms_chevron_right : R.drawable.ms_expand_more, MUTED, 16));
+            r.setBackgroundResource(ripple(ctx, false));
+            r.setOnClickListener(v -> onToggle.run());
+        }
+        if (trailing != null) r.addView(trailing);
+        return r;
     }
 
-    private View chatRow(final Sessions.Session s) {
-        boolean active = selecting ? marked.contains(s.id) : s.id.equals(activeChatId);
+    private LinearLayout groupRow(Sessions.Group group, int count, boolean open) {
+        LinearLayout r = row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(ctx, 12), dp(ctx, 7), dp(ctx, 6), dp(ctx, 7));
+        r.setBackgroundResource(ripple(ctx, false));
+        r.addView(icon(ctx, R.drawable.ms_folder, TEXT2, 16));
+        TextView tv = text(ctx, group.name, 14, TEXT);
+        tv.setTypeface(sans(ctx, 500));
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setPaddingRelative(dp(ctx, 10), 0, dp(ctx, 6), 0);
+        r.addView(tv, weight1());
+        if (count > 0) {
+            TextView cnt = text(ctx, String.valueOf(count), 11, MUTED);
+            cnt.setPaddingRelative(0, 0, dp(ctx, 4), 0);
+            r.addView(cnt);
+        }
+        r.addView(icon(ctx, open ? R.drawable.ms_expand_more : R.drawable.ms_chevron_right, MUTED, 16));
+        ImageButton more = iconButton(ctx, R.drawable.ms_more_vert, ctx.getString(R.string.sidebar_manage_group), MUTED);
+        more.setAlpha(0.6f);
+        more.setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5));
+        more.setBackgroundResource(ripple(ctx, true));
+        more.setOnClickListener(v -> cb.onManageGroup(group));
+        r.addView(more, new LayoutParams(dp(ctx, 28), dp(ctx, 28)));
+        r.setOnClickListener(v -> {
+            hub.sessions.changeGroup(group, group.name, open);
+            render();
+        });
+        r.setOnLongClickListener(v -> {
+            cb.onManageGroup(group);
+            return true;
+        });
+        LayoutParams lp = full();
+        lp.leftMargin = lp.rightMargin = dp(ctx, 8);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private View chatRow(final Sessions.Session s, boolean indented) {
+        boolean active = s.id.equals(activeChatId);
+        boolean checked = marked.contains(s.id);
         final LinearLayout r = row(ctx);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPaddingRelative(dp(ctx, 9), dp(ctx, 1), dp(ctx, 4), dp(ctx, 1));
-        r.setMinimumHeight(dp(ctx, 36));
-        if (active) {
+        r.setPaddingRelative(dp(ctx, indented ? 22 : 12), dp(ctx, 9), dp(ctx, 4), dp(ctx, 9));
+        if (selecting && checked) {
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(DARK ? 0x1BFFFFFF : 0x0F000000);
-            bg.setCornerRadius(dp(ctx, 8));
+            bg.setColor(ACCENT_SOFT);
+            bg.setCornerRadius(dp(ctx, 12));
+            r.setBackground(bg);
+        } else if (active && !selecting) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(DARK ? 0x1EFFFFFF : 0x12000000);
+            bg.setCornerRadius(dp(ctx, 12));
             r.setBackground(bg);
         } else {
             r.setBackgroundResource(ripple(ctx, false));
         }
 
-        int leadIcon = s.archived ? R.drawable.ms_archive
-                : (s.pinned ? R.drawable.ms_push_pin : R.drawable.ms_chat_bubble);
-        int leadColor = (s.pinned && !s.archived) ? ACCENT_TEXT : (active ? TEXT : MUTED);
         if (selecting) {
-            android.widget.CheckBox check = new android.widget.CheckBox(ctx);
-            check.setClickable(false);
-            check.setFocusable(false);
-            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            check.setButtonTintList(ColorStateList.valueOf(active ? ACCENT_TEXT : MUTED));
-            check.setChecked(active);
-            r.setSelected(active);
-            r.addView(check, new LayoutParams(dp(ctx, 27), dp(ctx, 30)));
-        } else r.addView(icon(ctx, leadIcon, leadColor, 15));
+            FrameLayout box = new FrameLayout(ctx);
+            GradientDrawable boxBg = new GradientDrawable();
+            boxBg.setCornerRadius(dp(ctx, 6));
+            if (checked) {
+                boxBg.setColor(ACCENT);
+            } else {
+                boxBg.setColor(0x00000000);
+                boxBg.setStroke(dp(ctx, 1), MUTED);
+            }
+            box.setBackground(boxBg);
+            if (checked) {
+                box.addView(icon(ctx, R.drawable.ms_check, ON_ACCENT, 13),
+                        new FrameLayout.LayoutParams(dp(ctx, 13), dp(ctx, 13), Gravity.CENTER));
+            }
+            r.addView(box, new LayoutParams(dp(ctx, 18), dp(ctx, 18)));
+        } else {
+            int leadIcon = s.archived ? R.drawable.ms_archive
+                    : (s.pinned ? R.drawable.ms_push_pin : R.drawable.ms_chat_bubble);
+            int leadColor = (s.pinned && !s.archived) ? ACCENT_TEXT : (active ? TEXT : MUTED);
+            r.addView(icon(ctx, leadIcon, leadColor, 15));
+        }
 
         TextView tv = new TextView(ctx);
         tv.setText(s.label());
         tv.setTextColor(active ? TEXT : TEXT2);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTypeface(sans(ctx, active ? 600 : 400));
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setPaddingRelative(dp(ctx, 8), 0, dp(ctx, 4), 0);
+        tv.setPaddingRelative(dp(ctx, 10), 0, dp(ctx, 4), 0);
         r.addView(tv, weight1());
 
         if (s.running || s.unread) {
@@ -457,30 +655,32 @@ final class ChatSidebar extends LinearLayout {
             r.addView(d, dlp);
         }
 
-        ImageButton more = new ImageButton(ctx);
-        more.setImageResource(R.drawable.ms_more_vert);
-        more.setImageTintList(ColorStateList.valueOf(active ? TEXT2 : MUTED));
-        more.setAlpha(active ? 0.9f : 0.45f);
-        more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        more.setPaddingRelative(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
-        more.setBackgroundResource(ripple(ctx, true));
-        more.setContentDescription(ctx.getString(R.string.chat_menu_more));
-        more.setOnClickListener(v -> cb.onChatMenu(s, r));
-        if (!selecting) r.addView(more, new LayoutParams(dp(ctx, 32), dp(ctx, 32)));
+        if (!selecting) {
+            ImageButton more = new ImageButton(ctx);
+            more.setImageResource(R.drawable.ms_more_vert);
+            more.setImageTintList(ColorStateList.valueOf(active ? TEXT2 : MUTED));
+            more.setAlpha(active ? 0.9f : 0.45f);
+            more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            more.setPaddingRelative(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+            more.setBackgroundResource(ripple(ctx, true));
+            more.setContentDescription(ctx.getString(R.string.chat_menu_more));
+            more.setOnClickListener(v -> cb.onChatMenu(s, r));
+            r.addView(more, new LayoutParams(dp(ctx, 32), dp(ctx, 32)));
+        }
 
         r.setOnClickListener(v -> {
-            if (selecting) select(s);
+            if (selecting) toggleMark(s);
             else cb.onSelectChat(s);
         });
         r.setOnLongClickListener(v -> {
-            if (selecting) select(s);
+            if (selecting) toggleMark(s);
             else cb.onChatMenu(s, r);
             return true;
         });
 
         LayoutParams lp = full();
         lp.leftMargin = lp.rightMargin = dp(ctx, 8);
-        lp.bottomMargin = dp(ctx, 1);
+        lp.bottomMargin = dp(ctx, 2);
         r.setLayoutParams(lp);
         return r;
     }
