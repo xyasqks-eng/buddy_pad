@@ -43,6 +43,15 @@ final class MathView {
         s.setDomStorageEnabled(false);
         s.setLoadWithOverviewMode(false);
         s.setUseWideViewPort(false);
+        wv.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                if (!request.isForMainFrame() || !request.hasGesture()) return true;
+                String url = request.getUrl().toString();
+                if (PreviewAddress.explicit(url) == null) return true;
+                new Ui.LinkSpan(url, null).onClick(view);
+                return true;
+            }
+        });
         if (onLongPress != null) {
             wv.setOnLongClickListener(v -> {
                 onLongPress.run();

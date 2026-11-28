@@ -641,7 +641,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         else if (modelOverlay != null) dismissModelPopup();
                         else if (closeSidebarSelection()) return;
                         else if (!wideMode && sidebarOpen) closeDrawer();
-                        else if (!closeDocument()) finish();
+                        else if (!backFromPreview()) finish();
                     });
         }
 
@@ -676,6 +676,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             expandDocument = state.getBoolean("documentExpanded");
             String source = state.getString("documentSource");
             if (source != null) showDocument(source, state.getString("documentLabel"), state.getInt("documentPage"));
+            else {
+                String website = state.getString("previewWebsite");
+                if (website != null) openPreviewWebsite(website);
+            }
         }
     }
 
@@ -686,6 +690,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             state.putString("documentSource", documentSource);
             state.putString("documentLabel", documentLabel);
             state.putInt("documentPage", documentPreview.page());
+        }
+        String website = documentPreview == null ? null : documentPreview.website();
+        if (website != null) state.putString("previewWebsite", website);
+        if (documentSource != null || website != null) {
             state.putInt("documentWidth", requestedDocumentWidth);
             state.putBoolean("documentExpanded", expandDocument);
         }
@@ -1611,7 +1619,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             closeDrawer();
             return;
         }
-        if (!closeDocument()) super.onBackPressed();
+        if (!backFromPreview()) super.onBackPressed();
     }
 
     // ------------------------------------------------------ helpers
@@ -3711,6 +3719,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 {R.drawable.ms_description, getString(R.string.chat_attach_files), getString(linuxFiles()
                         ? R.string.chat_attach_files_linux_sub : R.string.chat_attach_files_sub)},
                 {R.drawable.ms_open_in_full, getString(R.string.document_preview_pick), getString(R.string.document_preview_pick_sub)},
+                {R.drawable.ms_language, getString(R.string.web_preview_open), getString(R.string.web_preview_open_sub)},
         };
         for (int i = 0; i < opts.length; i++) {
             final int which = i;
@@ -3766,6 +3775,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types);
                 startActivityForResult(i, REQ_PREVIEW_DOCUMENT);
+            } else if (which == 4) {
+                openWebsiteDialog();
             } else {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -4009,12 +4020,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void addDocumentPreview(LinearLayout split) {
         FrameLayout divider = new FrameLayout(this);
-        divider.setBackgroundColor(LINE);
+        divider.setBackgroundColor(BG);
         divider.setContentDescription(getString(R.string.document_preview_resize));
         divider.setFocusable(true);
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        divider.addView(line, new FrameLayout.LayoutParams(dp(this, 1), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         View handle = new View(this);
         handle.setBackground(rounded(this, MUTED, 3));
-        divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 38), Gravity.CENTER));
+        divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 30), Gravity.CENTER));
         android.view.PointerIcon pointer = android.view.PointerIcon.getSystemIcon(this,
                 android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW);
         divider.setPointerIcon(pointer);
@@ -4072,13 +4086,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void layoutDocument() {
         int width = chatSplit.getWidth();
         if (width <= 0) width = dp(this, getResources().getConfiguration().screenWidthDp);
-        boolean hasDocument = documentSource != null;
+        boolean hasWebsite = documentPreview.website() != null;
+        boolean hasDocument = documentSource != null || hasWebsite;
         boolean showSidebar = wideMode && sidebarOpen;
         int available = width - dp(this, 16);
         int minDoc = dp(this, 280), minChat = dp(this, 350);
         if (hasDocument && (expandDocument || available - dp(this, SIDEBAR_WIDTH + 1) < minDoc + minChat)) showSidebar = false;
         if (showSidebar) available -= dp(this, SIDEBAR_WIDTH + 1);
-        int requested = requestedDocumentWidth > 0 ? requestedDocumentWidth : Math.round(available * 0.46f);
+        int requested = requestedDocumentWidth > 0 ? requestedDocumentWidth : Math.round(available * (hasWebsite ? .60f : .54f));
         int previewWidth = DocumentPaneWidth.resolve(available, minDoc, minChat, requested);
         documentCanSplit = previewWidth > 0;
         boolean fullDocument = hasDocument && (expandDocument || !documentCanSplit);
@@ -4185,6 +4200,59 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 : () -> openExternalAttachment(source), this::quoteDocument);
     }
 
+    boolean openPreviewWebsite(String url) {
+        String address = PreviewAddress.explicit(url);
+        if (address == null || documentPreview == null || isFinishing()) return false;
+        if (address.equals(documentPreview.website())) return true;
+        ++documentPickRequest;
+        dismissModelPopup();
+        documentSource = null;
+        documentLabel = null;
+        documentPreview.openWebsite(address);
+        layoutDocument();
+        if (expandDocument || !documentCanSplit) hideDocumentKeyboard();
+        return true;
+    }
+
+    private void openWebsiteDialog() {
+        LinearLayout form = column(this);
+        form.setPaddingRelative(dp(this, 20), dp(this, 4), dp(this, 20), 0);
+        EditText address = new EditText(this);
+        address.setSingleLine(true);
+        address.setTextColor(TEXT);
+        address.setHintTextColor(MUTED);
+        address.setHint(R.string.web_preview_address_example);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_GO);
+        form.addView(address, full());
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this).setTitle(R.string.web_preview_open)
+                .setView(form).setPositiveButton(R.string.web_preview_go, null)
+                .setNegativeButton(android.R.string.cancel, null).create();
+        Runnable go = () -> {
+            String url = PreviewAddress.fromInput(address.getText().toString());
+            if (url == null) {
+                address.setError(getString(R.string.web_preview_bad_address));
+                return;
+            }
+            dialog.dismiss();
+            openPreviewWebsite(url);
+        };
+        address.setOnEditorActionListener((v, action, event) -> {
+            if (!WebPreviewPanel.goKey(action, event)) return false;
+            go.run();
+            return true;
+        });
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        address.requestFocus();
+        dialog.show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> go.run());
+    }
+
+    private boolean backFromPreview() {
+        if (documentPreview != null && documentPreview.goBackOnWebsite()) return true;
+        return closeDocument();
+    }
+
     private void hideDocumentKeyboard() {
         android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
         if (keyboard != null) keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
@@ -4204,7 +4272,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private boolean closeDocument() {
-        if (documentSource == null) return false;
+        if (documentSource == null && (documentPreview == null || documentPreview.website() == null)) return false;
         ++documentPickRequest;
         documentSource = null;
         documentLabel = null;
@@ -4447,11 +4515,30 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         bottomSheet(this, c).show();
     }
 
-    /** Web links and email addresses become tappable (selectable text stays selectable). */
+    /** Keep mail links and route HTTP links into the chat's resizable preview. */
     private static void links(TextView tv) {
-        tv.setAutoLinkMask(android.text.util.Linkify.WEB_URLS | android.text.util.Linkify.EMAIL_ADDRESSES);
+        android.text.SpannableString text = new android.text.SpannableString(tv.getText());
+        android.text.util.Linkify.addLinks(text, android.text.util.Linkify.WEB_URLS | android.text.util.Linkify.EMAIL_ADDRESSES);
+        java.util.regex.Matcher local = PreviewAddress.LOCAL_LINK.matcher(text);
+        while (local.find()) {
+            int start = local.start(), end = local.end();
+            if (text.getSpans(start, end, android.text.style.ClickableSpan.class).length != 0) continue;
+            String url = PreviewAddress.fromInput(local.group());
+            if (url != null) text.setSpan(new Ui.LinkSpan(url, null), start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        for (android.text.style.URLSpan link : text.getSpans(0, text.length(), android.text.style.URLSpan.class)) {
+            if (PreviewAddress.explicit(link.getURL()) == null) continue;
+            int start = text.getSpanStart(link), end = text.getSpanEnd(link);
+            text.removeSpan(link);
+            if (text.getSpans(start, end, Ui.LinkSpan.class).length == 0) {
+                text.setSpan(new Ui.LinkSpan(link.getURL(), null), start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
         tv.setLinkTextColor(ACCENT_TEXT);
-        tv.setText(tv.getText()); // the mask applies on setText
+        tv.setText(text);
+        if (text.getSpans(0, text.length(), android.text.style.ClickableSpan.class).length > 0) {
+            tv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        }
     }
 
     private android.widget.ImageButton replyAction(int icon, int label, View.OnClickListener onClick) {

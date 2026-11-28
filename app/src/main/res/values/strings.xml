@@ -3192,4 +3192,14 @@
     <string name="bubble_quick_switch">Switch chat</string>
     <string name="bubble_waiting_chats">Waiting for you</string>
     <string name="sidebar_groups">Groups</string>
+    <string name="web_preview_open">Open a website</string>
+    <string name="web_preview_open_sub">Preview a URL or a local server alongside this chat</string>
+    <string name="web_preview_address">Website address</string>
+    <string name="web_preview_address_example">https://example.com or localhost:4178</string>
+    <string name="web_preview_go">Open</string>
+    <string name="web_preview_bad_address">Enter a valid HTTP or HTTPS address.</string>
+    <string name="web_preview_back">Go back</string>
+    <string name="web_preview_forward">Go forward</string>
+    <string name="web_preview_reload">Reload page</string>
+    <string name="web_preview_unavailable">The webpage stopped. Use Reload to open it again.</string>
 </resources>

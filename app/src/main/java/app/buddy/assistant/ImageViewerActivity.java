@@ -91,13 +91,19 @@ public final class ImageViewerActivity extends Activity {
         private final ScaleGestureDetector scaleDet;
         private final GestureDetector gestDet;
         private final Bitmap bmp;
+        private final boolean alignTop;
         private float baseScale = 1f, minScale = 1f, maxScale = 5f;
         private float lastX, lastY;
         private boolean dragging;
 
         ZoomImageView(Context c, Bitmap bmp, Runnable onSingleTap) {
+            this(c, bmp, onSingleTap, false);
+        }
+
+        ZoomImageView(Context c, Bitmap bmp, Runnable onSingleTap, boolean alignTop) {
             super(c);
             this.bmp = bmp;
+            this.alignTop = alignTop;
             setScaleType(ScaleType.MATRIX);
             setImageBitmap(bmp);
             scaleDet = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -149,7 +155,7 @@ public final class ImageViewerActivity extends Activity {
                 matrix.reset();
                 matrix.postScale(baseScale, baseScale);
                 float dx = (getWidth() - bmp.getWidth() * baseScale) / 2f;
-                float dy = (getHeight() - bmp.getHeight() * baseScale) / 2f;
+                float dy = alignTop ? 0f : (getHeight() - bmp.getHeight() * baseScale) / 2f;
                 matrix.postTranslate(dx, dy);
                 setImageMatrix(matrix);
             }
@@ -165,7 +171,7 @@ public final class ImageViewerActivity extends Activity {
             else if (tx > 0) dx = -tx;
             else if (tx + sw < getWidth()) dx = getWidth() - (tx + sw);
 
-            if (sh <= getHeight()) dy = (getHeight() - sh) / 2f - ty;
+            if (sh <= getHeight()) dy = (alignTop ? 0f : (getHeight() - sh) / 2f) - ty;
             else if (ty > 0) dy = -ty;
             else if (ty + sh < getHeight()) dy = getHeight() - (ty + sh);
             matrix.postTranslate(dx, dy);

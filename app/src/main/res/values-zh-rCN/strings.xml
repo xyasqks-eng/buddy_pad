@@ -2889,4 +2889,14 @@
     <string name="bubble_quick_switch">切换对话</string>
     <string name="bubble_waiting_chats">等你确认</string>
     <string name="sidebar_groups">分组</string>
+    <string name="web_preview_open">打开网页</string>
+    <string name="web_preview_open_sub">在右侧预览网址或本机开发页面</string>
+    <string name="web_preview_address">网页地址</string>
+    <string name="web_preview_address_example">网址或 localhost:4178</string>
+    <string name="web_preview_go">打开</string>
+    <string name="web_preview_bad_address">请输入有效的网址。</string>
+    <string name="web_preview_back">返回上一页</string>
+    <string name="web_preview_forward">前往下一页</string>
+    <string name="web_preview_reload">刷新网页</string>
+    <string name="web_preview_unavailable">网页已停止，点刷新重新打开。</string>
 </resources>

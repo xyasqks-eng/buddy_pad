@@ -34,6 +34,8 @@ final class DocumentPreviewPanel extends LinearLayout {
     private final FrameLayout content;
     private final LinearLayout pagination;
     private final TextView title, pageNumber;
+    private final ImageView sourceIcon;
+    private WebPreviewPanel webPreview;
     private final ImageButton expand, external, previous, next, quote;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService thumbnails = Executors.newSingleThreadExecutor();
@@ -57,8 +59,14 @@ final class DocumentPreviewPanel extends LinearLayout {
 
         LinearLayout top = row(activity);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPaddingRelative(dp(activity, 12), 0, dp(activity, 4), 0);
-        title = single(title(activity, "", 15));
+        top.setPaddingRelative(dp(activity, 10), 0, dp(activity, 5), 0);
+        sourceIcon = icon(activity, R.drawable.ms_description, ACCENT_TEXT, 16);
+        FrameLayout chip = new FrameLayout(activity);
+        chip.setBackground(rounded(activity, CARD2, 9));
+        chip.addView(sourceIcon, new FrameLayout.LayoutParams(dp(activity, 16), dp(activity, 16), Gravity.CENTER));
+        top.addView(chip, new LayoutParams(dp(activity, 28), dp(activity, 28)));
+        title = single(title(activity, "", 13));
+        title.setPaddingRelative(dp(activity, 8), 0, 0, 0);
         top.addView(title, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         external = button(R.drawable.ms_open_in_new, R.string.document_preview_external, () -> {
             if (onExternal != null) onExternal.run();
@@ -67,37 +75,44 @@ final class DocumentPreviewPanel extends LinearLayout {
         expand = button(R.drawable.ms_open_in_full, R.string.document_preview_expand, toggleFull);
         top.addView(expand, toolSize());
         top.addView(button(R.drawable.ms_close, R.string.document_preview_close, close), toolSize());
-        addView(top, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 50)));
+        addView(top, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 46)));
 
         content = new FrameLayout(activity);
-        content.setBackgroundColor(CARD2);
-        addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+        content.setBackgroundColor(CARD);
 
         pagination = row(activity);
-        pagination.setGravity(Gravity.CENTER);
+        pagination.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        pagination.setPaddingRelative(dp(activity, 6), 0, dp(activity, 6), dp(activity, 6));
         previous = button(R.drawable.ms_arrow_back, R.string.document_preview_previous, () -> showPage(pageIndex - 1));
         pagination.addView(previous, toolSize());
         pageNumber = text(activity, "", 14, TEXT);
         pageNumber.setGravity(Gravity.CENTER);
-        pageNumber.setBackgroundResource(ripple(activity, false));
+        pageNumber.setTextSize(13);
+        pageNumber.setBackground(rounded(activity, CARD2, 9));
         pageNumber.setOnClickListener(v -> pickPage());
-        pagination.addView(pageNumber, new LayoutParams(dp(activity, 100), dp(activity, 44)));
+        pagination.addView(pageNumber, new LayoutParams(dp(activity, 76), dp(activity, 32)));
         next = button(R.drawable.ms_arrow_back, R.string.document_preview_next, () -> showPage(pageIndex + 1));
         next.setRotation(180f);
         pagination.addView(next, toolSize());
+        pagination.addView(new View(activity), new LayoutParams(0, 1, 1));
         quote = button(R.drawable.ms_format_quote, R.string.document_preview_quote, this::quotePage);
         pagination.addView(quote, toolSize());
         pagination.setVisibility(GONE);
-        addView(pagination, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 48)));
+        addView(pagination, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 42)));
+        View line = new View(activity);
+        line.setBackgroundColor(LINE);
+        addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 1)));
+        addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
     }
 
     private LayoutParams toolSize() {
-        return new LayoutParams(dp(activity, 44), dp(activity, 44));
+        return new LayoutParams(dp(activity, 36), dp(activity, 38));
     }
 
     private ImageButton button(int icon, int label, Runnable action) {
         String description = activity.getString(label);
-        ImageButton button = iconButton(activity, icon, description, TEXT);
+        ImageButton button = iconButton(activity, icon, description, MUTED);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         button.setTooltipText(description);
         button.setOnClickListener(v -> action.run());
         return button;
@@ -113,6 +128,7 @@ final class DocumentPreviewPanel extends LinearLayout {
 
     void open(File file, String name, String linuxChat, int index, Runnable externalOpen, BiConsumer<String, String> quotePage) {
         reset();
+        sourceIcon.setImageResource(R.drawable.ms_description);
         fileName = name;
         pageIndex = Math.max(0, index);
         onExternal = externalOpen;
@@ -137,6 +153,30 @@ final class DocumentPreviewPanel extends LinearLayout {
                 });
             }
         });
+    }
+
+    void openWebsite(String url) {
+        if (webPreview != null) {
+            webPreview.navigate(url);
+            return;
+        }
+        reset();
+        sourceIcon.setImageResource(R.drawable.ms_language);
+        external.setVisibility(VISIBLE);
+        webPreview = new WebPreviewPanel(activity, url, label -> {
+            title.setText(label);
+            title.setTooltipText(label);
+        });
+        onExternal = webPreview::openExternally;
+        content.addView(webPreview, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+
+    String website() {
+        return webPreview == null ? null : webPreview.url();
+    }
+
+    boolean goBackOnWebsite() {
+        return webPreview != null && webPreview.goBack();
     }
 
     int page() {
@@ -170,10 +210,12 @@ final class DocumentPreviewPanel extends LinearLayout {
                         return;
                     }
                     content.removeAllViews();
-                    ImageViewerActivity.ZoomImageView image = new ImageViewerActivity.ZoomImageView(activity, rendered.image, null);
+                    ImageViewerActivity.ZoomImageView image = new ImageViewerActivity.ZoomImageView(activity, rendered.image, null, true);
                     image.setContentDescription(activity.getString(R.string.document_preview_page, index + 1));
-                    image.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6));
-                    content.addView(image, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                    FrameLayout.LayoutParams page = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+                    int inset = dp(activity, 12);
+                    page.setMargins(inset, inset, inset, inset);
+                    content.addView(image, page);
                     visiblePage = rendered.image;
                     visibleText = rendered.text;
                     quote.setEnabled(true);
@@ -349,6 +391,10 @@ final class DocumentPreviewPanel extends LinearLayout {
         if (pending != null) pending.cancel(true);
         pending = null;
         if (pagePicker != null) pagePicker.dismiss();
+        if (webPreview != null) {
+            webPreview.destroy();
+            webPreview = null;
+        }
         if (wordView != null) {
             content.removeView(wordView);
             wordView.destroy();

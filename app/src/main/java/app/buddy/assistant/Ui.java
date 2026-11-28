@@ -1529,6 +1529,7 @@ final class Ui {
         @Override
         public void onClick(android.view.View v) {
             if (then != null) then.run();
+            if (v.getContext() instanceof ChatActivity && ((ChatActivity) v.getContext()).openPreviewWebsite(url)) return;
             try {
                 v.getContext().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                         android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
