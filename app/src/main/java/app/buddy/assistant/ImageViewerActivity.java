@@ -85,7 +85,7 @@ public final class ImageViewerActivity extends Activity {
         setContentView(root);
     }
 
-    private static final class ZoomImageView extends ImageView {
+    static final class ZoomImageView extends ImageView {
         private final Matrix matrix = new Matrix();
         private final float[] vals = new float[9];
         private final ScaleGestureDetector scaleDet;
@@ -93,7 +93,7 @@ public final class ImageViewerActivity extends Activity {
         private final Bitmap bmp;
         private float baseScale = 1f, minScale = 1f, maxScale = 5f;
         private float lastX, lastY;
-        private boolean initialized, dragging;
+        private boolean dragging;
 
         ZoomImageView(Context c, Bitmap bmp, Runnable onSingleTap) {
             super(c);
@@ -138,10 +138,9 @@ public final class ImageViewerActivity extends Activity {
         }
 
         @Override
-        protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            super.onLayout(changed, l, t, r, b);
-            if (!initialized && getWidth() > 0 && getHeight() > 0) {
-                initialized = true;
+        protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+            super.onSizeChanged(w, h, oldWidth, oldHeight);
+            if (w > 0 && h > 0) {
                 float sx = (float) getWidth() / bmp.getWidth();
                 float sy = (float) getHeight() / bmp.getHeight();
                 baseScale = Math.min(sx, sy);

@@ -11,6 +11,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -25,6 +26,9 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
+import java.io.IOException;
 
 import static app.buddy.assistant.Ui.*;
 
@@ -68,7 +72,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private static final java.util.Map<String, java.util.List<String>> LINUX_CHIPS = new java.util.HashMap<>();
     private android.widget.HorizontalScrollView trayScroll;
     private LinearLayout tray;
-    private static final int REQ_CAMERA = 21, REQ_PHOTOS = 22, REQ_FILES = 23, REQ_BROWSE = 24;
+    private static final int REQ_CAMERA = 21, REQ_PHOTOS = 22, REQ_FILES = 23, REQ_BROWSE = 24, REQ_PREVIEW_DOCUMENT = 25;
     /** A file being sent to Linux tools (LinuxFiles): how far, with Cancel. */
     private LinearLayout sending;
     private TextView sendingText;
@@ -85,6 +89,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private FrameLayout drawerScrim;
     private FrameLayout drawerBox;
     private View sidebarDivider;
+    private LinearLayout chatSplit;
+    private View documentDivider;
+    private DocumentPreviewPanel documentPreview;
+    private String documentSource;
+    private String documentLabel;
+    private boolean expandDocument;
+    private boolean documentCanSplit;
+    private int requestedDocumentWidth;
+    private int documentPickRequest;
     private ChatSidebar sidebar;
     private ImageButton topNewChatBtn;
     private boolean wideMode;
@@ -573,6 +586,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         LinearLayout split = new LinearLayout(this);
         split.setOrientation(LinearLayout.HORIZONTAL);
+        chatSplit = split;
 
         sidebarHost = new FrameLayout(this);
         split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, 276), LinearLayout.LayoutParams.MATCH_PARENT));
@@ -582,6 +596,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         split.addView(sidebarDivider, new LinearLayout.LayoutParams(dp(this, 1), LinearLayout.LayoutParams.MATCH_PARENT));
 
         split.addView(root, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        addDocumentPreview(split);
         frame.addView(split, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -607,7 +622,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         if (chatMenuOverlay != null) dismissChatMenu();
                         else if (modelOverlay != null) dismissModelPopup();
                         else if (!wideMode && sidebarOpen) closeDrawer();
-                        else finish();
+                        else if (!closeDocument()) finish();
                     });
         }
 
@@ -637,6 +652,30 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
+        if (state != null) {
+            requestedDocumentWidth = state.getInt("documentWidth");
+            expandDocument = state.getBoolean("documentExpanded");
+            String source = state.getString("documentSource");
+            if (source != null) showDocument(source, state.getString("documentLabel"), state.getInt("documentPage"));
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (documentSource != null) {
+            state.putString("documentSource", documentSource);
+            state.putString("documentLabel", documentLabel);
+            state.putInt("documentPage", documentPreview.page());
+            state.putInt("documentWidth", requestedDocumentWidth);
+            state.putBoolean("documentExpanded", expandDocument);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (documentPreview != null) documentPreview.destroy();
+        super.onDestroy();
     }
 
     /** The chat's messages from scratch. */
@@ -943,8 +982,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             drawerScrim.setVisibility(View.GONE);
             sidebarHost.addView(sidebar, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            sidebarHost.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
-            sidebarDivider.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
         } else {
             sidebarHost.setVisibility(View.GONE);
             sidebarDivider.setVisibility(View.GONE);
@@ -952,9 +989,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             drawerScrim.setVisibility(sidebarOpen ? View.VISIBLE : View.GONE);
         }
-        if (topNewChatBtn != null) {
-            topNewChatBtn.setVisibility((wideMode && sidebarOpen) ? View.GONE : View.VISIBLE);
-        }
+        layoutDocument();
     }
 
     private void toggleSidebar() {
@@ -981,6 +1016,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         dismissModelPopup();
         if (!wideMode) closeDrawer();
         if (next == ses) return;
+        ++documentPickRequest;
+        closeDocument();
 
         if (Voice.listening()) Voice.stopListening();
         if (ses != null) {
@@ -1437,7 +1474,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             closeDrawer();
             return;
         }
-        super.onBackPressed();
+        if (!closeDocument()) super.onBackPressed();
     }
 
     // ------------------------------------------------------ helpers
@@ -3517,7 +3554,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         tx.addView(name);
         tx.addView(single(text(this, getString(R.string.chat_attach_in_linux), 12, TEXT2)));
         chip.addView(tx);
-        chip.setOnClickListener(v -> openFiles(path.substring(0, Math.max(1, path.lastIndexOf('/'))))); // its folder
+        chip.setOnClickListener(v -> openLinuxAttachment(path));
         return chip;
     }
 
@@ -3536,6 +3573,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 // one way to add a file, whatever its size
                 {R.drawable.ms_description, getString(R.string.chat_attach_files), getString(linuxFiles()
                         ? R.string.chat_attach_files_linux_sub : R.string.chat_attach_files_sub)},
+                {R.drawable.ms_open_in_full, getString(R.string.document_preview_pick), getString(R.string.document_preview_pick_sub)},
         };
         for (int i = 0; i < opts.length; i++) {
             final int which = i;
@@ -3582,6 +3620,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                             .putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, true);
                 }
                 startActivityForResult(i, REQ_PHOTOS);
+            } else if (which == 3) {
+                String[] types = {
+                        DocumentPages.Format.PDF.mimeType(),
+                        DocumentPages.Format.PPTX.mimeType(),
+                        DocumentPages.Format.DOCX.mimeType()
+                };
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types);
+                startActivityForResult(i, REQ_PREVIEW_DOCUMENT);
             } else {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -3609,6 +3656,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             return;
         }
         if (result != RESULT_OK) return;
+        if (code == REQ_PREVIEW_DOCUMENT) {
+            if (data != null && data.getData() != null) importDocumentPreview(data.getData());
+            return;
+        }
         final java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
         if (code == REQ_CAMERA) {
             if (FilesProvider.captureFile(this).length() > 0) uris.add(FilesProvider.captureUri());
@@ -3708,8 +3759,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             tx.addView(single(text(this, getString(R.string.chat_attach_in_linux), 12, MUTED)));
             chip.addView(tx);
             chip.setMinimumHeight(dp(this, 64));
-            // a tap shows it where it is, on the Files screen
-            chip.setOnClickListener(v -> openFiles(path.substring(0, Math.max(1, path.lastIndexOf('/')))));
+            chip.setOnClickListener(v -> openLinuxAttachment(path));
             f.addView(chip);
             ImageButton x = new ImageButton(this);
             x.setImageResource(R.drawable.ms_close);
@@ -3753,7 +3803,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         paintSend();
     }
 
-    /** A photo thumbnail (rounded) or a file chip; tapping opens it in another app. */
+    /** A photo thumbnail or an attachment chip, both with a tap to view. */
     private View attachmentView(final String id, boolean inThread) {
         View v;
         if (Attachments.isImage(id)) {
@@ -3796,15 +3846,235 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             ImageViewerActivity.open(this, id);
             return;
         }
-        android.net.Uri u = FilesProvider.attachmentUri(id);
+        if (DocumentPages.Format.of(Attachments.name(id)) != null) {
+            openDocument(id);
+            return;
+        }
+        openExternalAttachment(id);
+    }
+
+    private void openExternalAttachment(String id) {
+        openExternalDocument(FilesProvider.attachmentUri(id), Attachments.name(id));
+    }
+
+    private void openExternalDocument(android.net.Uri u, String name) {
         android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW)
                 .setDataAndType(u, getContentResolver().getType(u))
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, getString(R.string.chat_no_app_for_file, Attachments.name(id)), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.chat_no_app_for_file, name), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    // --------------------------------------------------------- document preview
+
+    private void addDocumentPreview(LinearLayout split) {
+        FrameLayout divider = new FrameLayout(this);
+        divider.setBackgroundColor(LINE);
+        divider.setContentDescription(getString(R.string.document_preview_resize));
+        divider.setFocusable(true);
+        View handle = new View(this);
+        handle.setBackground(rounded(this, MUTED, 3));
+        divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 38), Gravity.CENTER));
+        android.view.PointerIcon pointer = android.view.PointerIcon.getSystemIcon(this,
+                android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW);
+        divider.setPointerIcon(pointer);
+        divider.setOnTouchListener(new View.OnTouchListener() {
+            private float startX;
+            private int startWidth;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = event.getRawX();
+                        startWidth = documentPreview.getWidth();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int direction = chatSplit.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+                        resizeDocument(startWidth + direction * Math.round(startX - event.getRawX()));
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        divider.setOnKeyListener((v, key, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            int direction = chatSplit.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT) resizeDocument(documentPreview.getWidth() + direction * dp(this, 32));
+            else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) resizeDocument(documentPreview.getWidth() - direction * dp(this, 32));
+            else return false;
+            return true;
+        });
+        documentDivider = divider;
+        divider.setVisibility(View.GONE);
+        split.addView(divider, new LinearLayout.LayoutParams(dp(this, 16), LinearLayout.LayoutParams.MATCH_PARENT));
+        documentPreview = new DocumentPreviewPanel(this, () -> {
+            expandDocument = !expandDocument;
+            if (expandDocument) hideDocumentKeyboard();
+            layoutDocument();
+        }, this::closeDocument);
+        documentPreview.setVisibility(View.GONE);
+        split.addView(documentPreview, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
+        split.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) layoutDocument();
+        });
+    }
+
+    private void resizeDocument(int newWidth) {
+        requestedDocumentWidth = newWidth;
+        layoutDocument();
+        requestedDocumentWidth = documentPreview.getLayoutParams().width;
+    }
+
+    private void layoutDocument() {
+        int width = chatSplit.getWidth();
+        if (width <= 0) width = dp(this, getResources().getConfiguration().screenWidthDp);
+        boolean hasDocument = documentSource != null;
+        boolean showSidebar = wideMode && sidebarOpen;
+        int available = width - dp(this, 16);
+        int minDoc = dp(this, 280), minChat = dp(this, 350);
+        if (hasDocument && (expandDocument || available - dp(this, 277) < minDoc + minChat)) showSidebar = false;
+        if (showSidebar) available -= dp(this, 277);
+        int requested = requestedDocumentWidth > 0 ? requestedDocumentWidth : Math.round(available * 0.46f);
+        int previewWidth = DocumentPaneWidth.resolve(available, minDoc, minChat, requested);
+        documentCanSplit = previewWidth > 0;
+        boolean fullDocument = hasDocument && (expandDocument || !documentCanSplit);
+
+        sidebarHost.setVisibility(showSidebar ? View.VISIBLE : View.GONE);
+        sidebarDivider.setVisibility(showSidebar ? View.VISIBLE : View.GONE);
+        topNewChatBtn.setVisibility(showSidebar ? View.GONE : View.VISIBLE);
+        chatRoot.setVisibility(fullDocument ? View.GONE : View.VISIBLE);
+        documentDivider.setVisibility(hasDocument && !fullDocument ? View.VISIBLE : View.GONE);
+        documentPreview.setVisibility(hasDocument ? View.VISIBLE : View.GONE);
+        if (hasDocument) {
+            documentPreview.setViewMode(documentCanSplit, fullDocument);
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) documentPreview.getLayoutParams();
+            int paneWidth = fullDocument ? 0 : previewWidth;
+            int weight = fullDocument ? 1 : 0;
+            if (params.width != paneWidth || params.weight != weight) {
+                params.width = paneWidth;
+                params.weight = weight;
+                documentPreview.setLayoutParams(params);
+            }
+        }
+        int chatWidth = width - (showSidebar ? dp(this, 277) : 0)
+                - (hasDocument && !fullDocument ? dp(this, 16) + previewWidth : 0);
+        int messageWidth = (int) (Math.max(dp(this, 260), chatWidth) * 0.82f);
+        if (maxBubble != messageWidth) {
+            maxBubble = messageWidth;
+            resizeVisibleMessages(messages);
+        }
+    }
+
+    private void resizeVisibleMessages(View view) {
+        if (view instanceof TextView && view.getTag(R.id.document_preview_user_bubble) instanceof Integer) {
+            int inset = (Integer) view.getTag(R.id.document_preview_user_bubble);
+            ((TextView) view).setMaxWidth(maxBubble - inset);
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) resizeVisibleMessages(group.getChildAt(i));
+        }
+    }
+
+    private void importDocumentPreview(android.net.Uri uri) {
+        int request = ++documentPickRequest;
+        Toast.makeText(this, R.string.chat_adding, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                String name = (String) LinuxFiles.about(this, uri)[0];
+                String id = Attachments.importUri(this, uri);
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest) {
+                        showDocument(id, name, 0);
+                    }
+                });
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing() && request == documentPickRequest) {
+                        String reason = e.getMessage();
+                        Toast.makeText(this, reason == null ? getString(R.string.document_preview_error) : reason,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "document-import").start();
+    }
+
+    private void openLinuxAttachment(String path) {
+        if (DocumentPages.Format.of(path) != null) openDocument(path);
+        else openFiles(documentParent(path));
+    }
+
+    private String documentParent(String path) {
+        return path.substring(0, Math.max(1, path.lastIndexOf('/')));
+    }
+
+    private void openDocument(String source) {
+        ++documentPickRequest;
+        if (!source.equals(documentSource)) showDocument(source, null, 0);
+    }
+
+    private void showDocument(String source, String label, int page) {
+        boolean linux = source.startsWith("/");
+        File file;
+        try {
+            if (linux) {
+                file = FilePlaces.entry(this, ses.id, FilePlaces.fromLinux(this, source));
+                FilePlaces.Entry entry = FilePlaces.stat(file);
+                if (entry == null || !entry.regular) throw new IOException();
+            } else {
+                file = Attachments.file(this, source);
+            }
+            if (file == null || !file.isFile() || DocumentPages.Format.of(file.getName()) == null) throw new IOException();
+        } catch (IOException | SecurityException e) {
+            Toast.makeText(this, R.string.document_preview_error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        dismissModelPopup();
+        documentSource = source;
+        documentLabel = label;
+        layoutDocument();
+        if (expandDocument || !documentCanSplit) hideDocumentKeyboard();
+        String name = label != null && !label.isEmpty() ? label : linux ? file.getName() : Attachments.name(source);
+        String linuxChat = linux ? ses.id : null;
+        documentPreview.open(file, name, linuxChat, page, linux
+                ? () -> openExternalDocument(FilesProvider.linuxUri(file, linuxChat), name)
+                : () -> openExternalAttachment(source), this::quoteDocument);
+    }
+
+    private void hideDocumentKeyboard() {
+        android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
+    }
+
+    private void quoteDocument(String text, String attachmentId) {
+        if (!documentCanSplit) closeDocument();
+        else if (expandDocument) {
+            expandDocument = false;
+            layoutDocument();
+        }
+        if (attachmentId != null) {
+            pending.add(attachmentId);
+            renderTray();
+        }
+        quote(text);
+    }
+
+    private boolean closeDocument() {
+        if (documentSource == null) return false;
+        ++documentPickRequest;
+        documentSource = null;
+        documentLabel = null;
+        expandDocument = false;
+        documentPreview.reset();
+        layoutDocument();
+        return true;
     }
 
     /** m: the message drawn, for its long press and marks (null: none, e.g. a line added live). */
@@ -3952,6 +4222,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         links(tv);
         if (q == null) {
             tv.setMaxWidth(maxBubble);
+            tv.setTag(R.id.document_preview_user_bubble, 0);
             tv.setBackground(corners(this, USER, 20, 20, 6, 20));
             tv.setPaddingRelative(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
             return tv;
@@ -3961,7 +4232,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         b.setPaddingRelative(dp(this, 8), dp(this, 8), dp(this, 8), dp(this, 10));
         TextView qt = quoteLine(b, q[0], 0x33000000);
         qt.setMaxWidth(maxBubble - dp(this, 40));
+        qt.setTag(R.id.document_preview_user_bubble, dp(this, 40));
         tv.setMaxWidth(maxBubble - dp(this, 16));
+        tv.setTag(R.id.document_preview_user_bubble, dp(this, 16));
         tv.setPaddingRelative(dp(this, 6), dp(this, 8), dp(this, 6), 0);
         if (!q[1].isEmpty()) b.addView(tv, wrap());
         b.setLongClickable(true); // (so it gets the touches its long press and swipe need)

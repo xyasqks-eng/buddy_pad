@@ -3141,4 +3141,21 @@
     <string name="files_attachments_hint">These are copies of what you attached in this chat. To give the agent another file, upload it to the workspace or to Sent to Linux tools.</string>
     <string name="debug_lock_settings_text">Background mode can’t start again until it’s on. If the phone asks, tick “Always allow on this network”, then Allow.</string>
     <string name="debug_lock_turn_on">Turn it on</string>
+
+    <item name="document_preview_user_bubble" type="id"/>
+    <string name="document_preview_pick">Preview a document</string>
+    <string name="document_preview_pick_sub">Open a PDF, PowerPoint or Word file in this chat</string>
+    <string name="document_preview_external">Open elsewhere</string>
+    <string name="document_preview_expand">Expand preview</string>
+    <string name="document_preview_split">Back to side-by-side view</string>
+    <string name="document_preview_close">Close preview</string>
+    <string name="document_preview_previous">Previous page</string>
+    <string name="document_preview_next">Next page</string>
+    <string name="document_preview_choose_page">Choose a page, %1$d of %2$d</string>
+    <string name="document_preview_page">Page %1$d</string>
+    <string name="document_preview_thumbnails">Jump to a page</string>
+    <string name="document_preview_resize">Resize the document preview</string>
+    <string name="document_preview_error">This file could not be previewed.</string>
+    <string name="document_preview_quote">Quote this page in the chat</string>
+    <string name="document_preview_reference">%1$s · Page %2$d</string>
 </resources>

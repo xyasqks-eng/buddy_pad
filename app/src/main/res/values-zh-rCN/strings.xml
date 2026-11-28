@@ -1405,7 +1405,7 @@
     <string name="setup_pad_h_58">中 58%</string>
     <string name="setup_pad_h_72">大 72%</string>
     <string name="setup_pad_h_84">超高 84%</string>
-    <string name="setup_pad_panel_size_info">调节平板横屏时右下角悬浮聊天框的宽和高（默认中档 48% × 58%）。选超高档时会自动给底部输入框留出安全空间，不会被顶出屏幕。</string>
+    <string name="setup_pad_panel_size_info" formatted="false">调节平板横屏时右下角悬浮聊天框的宽和高（默认中档 48% × 58%）。选超高档时会自动给底部输入框留出安全空间，不会被顶出屏幕。</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">点按一下即可打开麦克风：说出你的需求，停顿时就会发送。长按气泡可打开对话及更多操作。</string>
     <string name="setup_read_aloud">朗读回复</string>
@@ -2839,4 +2839,20 @@
     <string name="files_attachments_hint">这些是你在此对话中附加内容的副本。要给智能体另一个文件，请上传到工作区或“发送到 Linux 工具的文件”。</string>
     <string name="debug_lock_settings_text">在它开启之前，后台模式无法再次启动。如果手机询问，请勾选“始终允许在此网络上”，然后点按允许。</string>
     <string name="debug_lock_turn_on">开启</string>
+
+    <string name="document_preview_pick">预览文档</string>
+    <string name="document_preview_pick_sub">在聊天里打开 PDF、PPT 或 Word</string>
+    <string name="document_preview_external">用其他方式打开</string>
+    <string name="document_preview_expand">放大预览</string>
+    <string name="document_preview_split">回到分栏</string>
+    <string name="document_preview_close">关闭预览</string>
+    <string name="document_preview_previous">上一页</string>
+    <string name="document_preview_next">下一页</string>
+    <string name="document_preview_choose_page">选择页面，当前第 %1$d 页，共 %2$d 页</string>
+    <string name="document_preview_page">第 %1$d 页</string>
+    <string name="document_preview_thumbnails">跳到页面</string>
+    <string name="document_preview_resize">拖动调整预览宽度</string>
+    <string name="document_preview_error">无法预览这个文件。</string>
+    <string name="document_preview_quote">引用这一页</string>
+    <string name="document_preview_reference">%1$s · 第 %2$d 页</string>
 </resources>
