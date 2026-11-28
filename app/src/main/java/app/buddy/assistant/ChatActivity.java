@@ -65,6 +65,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private EditText input;
     private int maxBubble;
     private ToolLog log; // the tool-call group being appended to, if the last message was a step
+    private static final int SIDEBAR_WIDTH = 248;
+    private static final int DRAWER_WIDTH = 272;
     private final java.util.List<String> pending = new java.util.ArrayList<>(); // attachments for the next message
     /** Files sent to the chat's Linux tools, for the next message: their paths there (shown as chips, like attachments). */
     private java.util.List<String> pendingLinux = new java.util.ArrayList<>();
@@ -120,7 +122,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
         wideMode = getResources().getConfiguration().screenWidthDp >= 640;
         sidebarOpen = wideMode;
-        int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, 276) : 0);
+        int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, SIDEBAR_WIDTH) : 0);
         maxBubble = (int) (Math.max(dp(this, 260), chatW) * 0.82f);
 
         LinearLayout root = column(this);
@@ -198,6 +200,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (full != null) Toast.makeText(this, full, Toast.LENGTH_LONG).show();
         });
         top.addView(usage);
+        ImageButton lookup = iconButton(this, R.drawable.ms_search, getString(R.string.chat_lookup), MUTED);
+        lookup.setTooltipText(getString(R.string.chat_lookup));
+        lookup.setOnClickListener(v -> ConversationLookup.show(this, ses, this::jumpToMessage));
+        top.addView(lookup, new LinearLayout.LayoutParams(dp(this, 38), dp(this, 44)));
         // agents never change these, even when they may tap Buddy's screens
         options = protect(iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), MUTED));
         options.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
@@ -535,6 +541,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         sidebar = new ChatSidebar(this, hub, new ChatSidebar.Callbacks() {
             @Override
             public void onSelectChat(Sessions.Session s) {
+                sidebar.finishFiltering();
                 switchToSession(s);
             }
 
@@ -582,6 +589,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (!wideMode) closeDrawer();
                 startActivity(new Intent(ChatActivity.this, SetupActivity.class));
             }
+
+            @Override public void onNewGroup() { groupNameDialog(null, null); }
+            @Override public void onManageGroup(Sessions.Group group) { groupNameDialog(group, null); }
+            @Override public void onBatchArchive(java.util.List<Sessions.Session> chats, boolean archive) {
+                sidebar.endSelection();
+                hub.setArchived(chats, archive);
+                if (archive && chats.contains(ses)) openNextActiveChat();
+                Toast.makeText(ChatActivity.this, getString(archive ? R.string.sidebar_batch_archived
+                        : R.string.sidebar_batch_restored, chats.size()), Toast.LENGTH_SHORT).show();
+            }
+            @Override public void onBatchDelete(java.util.List<Sessions.Session> chats) { confirmBatchDelete(chats); }
         });
 
         LinearLayout split = new LinearLayout(this);
@@ -589,7 +607,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         chatSplit = split;
 
         sidebarHost = new FrameLayout(this);
-        split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, 276), LinearLayout.LayoutParams.MATCH_PARENT));
+        split.addView(sidebarHost, new LinearLayout.LayoutParams(dp(this, SIDEBAR_WIDTH), LinearLayout.LayoutParams.MATCH_PARENT));
 
         sidebarDivider = new View(this);
         sidebarDivider.setBackgroundColor(LINE);
@@ -608,7 +626,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         drawerScrim.setOnClickListener(v -> closeDrawer());
         drawerBox = new FrameLayout(this);
         drawerScrim.addView(drawerBox, new FrameLayout.LayoutParams(
-                dp(this, 286), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+                dp(this, DRAWER_WIDTH), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
         frame.addView(drawerScrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -621,6 +639,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
                         if (chatMenuOverlay != null) dismissChatMenu();
                         else if (modelOverlay != null) dismissModelPopup();
+                        else if (closeSidebarSelection()) return;
                         else if (!wideMode && sidebarOpen) closeDrawer();
                         else if (!closeDocument()) finish();
                     });
@@ -735,8 +754,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         foundView = null;
         for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) {
+            int firstView = messages.getChildCount();
             show(m);
-            if (m == found && messages.getChildCount() > 0) foundView = messages.getChildAt(messages.getChildCount() - 1);
+            if (m == found && firstView < messages.getChildCount()) foundView = messages.getChildAt(firstView);
         }
         if (log != null && !ses.running) log.finish();
         lastShown = lastMsg();
@@ -745,6 +765,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** The message a search led here for, and its view: scrolled to and marked once, when the screen first shows. */
     private Sessions.Msg found;
     private View foundView;
+
+    private void jumpToMessage(Sessions.Msg message) {
+        int index = ses.messages.indexOf(message);
+        if (index < 0) {
+            Toast.makeText(this, R.string.sidebar_no_matches, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        found = message;
+        shownBack = Math.max(shownBack, ses.messages.size() - index + 3);
+        following = false;
+        showAll();
+        showFound();
+    }
 
     /** Brings the found message into view (a little below the top) and tints it for a moment. */
     private void showFound() {
@@ -995,10 +1028,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void toggleSidebar() {
         dismissModelPopup();
         sidebarOpen = !sidebarOpen;
-        if (sidebar != null && sidebarOpen) sidebar.render();
+        if (sidebar != null) {
+            if (sidebarOpen) sidebar.render();
+            else sidebar.finishFiltering();
+        }
         applySidebarLayout();
         if (!wideMode && sidebarOpen) {
-            drawerBox.setTranslationX(-dp(this, 286));
+            drawerBox.setTranslationX(-dp(this, DRAWER_WIDTH));
             drawerBox.animate().translationX(0f).setDuration(180).start();
         }
     }
@@ -1007,6 +1043,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         dismissChatMenu();
         if (!sidebarOpen) return;
         sidebarOpen = false;
+        if (sidebar != null) sidebar.finishFiltering();
         applySidebarLayout();
     }
 
@@ -1135,6 +1172,111 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         d[0].show();
     }
 
+    private void openNextActiveChat() {
+        for (Sessions.Session chat : hub.sessions.all) {
+            if (chat.parent.isEmpty() && !chat.archived) {
+                switchToSession(chat);
+                return;
+            }
+        }
+        switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
+    }
+
+    private boolean closeSidebarSelection() {
+        boolean visible = wideMode ? sidebarHost.getVisibility() == View.VISIBLE : sidebarOpen;
+        return visible && sidebar != null && sidebar.endSelection();
+    }
+
+    private void confirmBatchDelete(java.util.List<Sessions.Session> chats) {
+        StringBuilder names = new StringBuilder();
+        int listed = Math.min(5, chats.size());
+        for (int i = 0; i < listed; i++) {
+            if (i > 0) names.append('\n');
+            names.append(ChatOrganization.snippet(chats.get(i).label(), ""));
+        }
+        if (listed < chats.size()) names.append('\n').append(getString(R.string.sidebar_selected_more, chats.size() - listed));
+        confirmSheet(this, getString(R.string.sidebar_batch_delete_title, chats.size()), names.toString(),
+                getString(R.string.main_delete_action), true, () -> {
+                    sidebar.endSelection();
+                    hub.delete(chats);
+                });
+    }
+
+    private void chooseChatGroup(Sessions.Session chat) {
+        java.util.List<Sessions.Group> groups = new java.util.ArrayList<>(hub.sessions.groups);
+        String[] labels = new String[groups.size() + 2];
+        labels[0] = getString(R.string.sidebar_no_group);
+        labels[labels.length - 1] = getString(R.string.sidebar_new_group);
+        int selected = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            labels[i + 1] = groups.get(i).name;
+            if (groups.get(i).id.equals(chat.groupId)) selected = i + 1;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.sidebar_move_group)
+                .setSingleChoiceItems(labels, selected, (dialog, position) -> {
+                    dialog.dismiss();
+                    if (position == labels.length - 1) groupNameDialog(null, chat);
+                    else hub.setChatGroup(chat, position == 0 ? null : groups.get(position - 1));
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void groupNameDialog(Sessions.Group existing, Sessions.Session chat) {
+        LinearLayout container = column(this);
+        container.setPaddingRelative(dp(this, 22), 0, dp(this, 22), 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setTextColor(TEXT);
+        name.setHintTextColor(MUTED);
+        name.setHint(R.string.sidebar_group_name);
+        name.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        if (existing != null) {
+            name.setText(existing.name);
+            name.selectAll();
+        }
+        container.addView(name, full());
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this)
+                .setTitle(existing == null ? R.string.sidebar_new_group : R.string.sidebar_manage_group)
+                .setView(container).setPositiveButton(R.string.chat_rename_save, null)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (existing != null) {
+            builder.setNeutralButton(R.string.sidebar_remove_group, (dialog, position) ->
+                    confirmSheet(this, getString(R.string.sidebar_remove_group), getString(R.string.sidebar_remove_group_body),
+                            getString(R.string.sidebar_remove_group), true, () -> {
+                                hub.sessions.removeGroup(existing);
+                                sidebar.render();
+                            }));
+        }
+        android.app.AlertDialog dialog = builder.create();
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        name.requestFocus();
+        dialog.show();
+        Runnable save = () -> {
+            String label = ChatOrganization.groupName(name.getText().toString());
+            if (label.isEmpty()) {
+                name.setError(getString(R.string.sidebar_group_name));
+                return;
+            }
+            for (Sessions.Group group : hub.sessions.groups) {
+                if (group != existing && group.name.equalsIgnoreCase(label)) {
+                    name.setError(getString(R.string.sidebar_group_exists));
+                    return;
+                }
+            }
+            if (existing == null) {
+                Sessions.Group group = hub.sessions.addGroup(label);
+                if (chat != null) hub.setChatGroup(chat, group);
+            } else hub.sessions.changeGroup(existing, label, existing.collapsed);
+            sidebar.render();
+            dialog.dismiss();
+        };
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save.run());
+        name.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            save.run();
+            return true;
+        });
+    }
+
     private void sidebarChatMenu(final Sessions.Session target, final View anchor) {
         if (target == null) return;
         dismissChatMenu();
@@ -1172,6 +1314,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             renameChatSheet(target);
         }), full());
 
+        card.addView(floatingMenuRow(R.drawable.ms_folder,
+                getString(hub.sessions.group(target.groupId) == null ? R.string.sidebar_add_to_group
+                        : R.string.sidebar_move_group), TEXT, () -> {
+                    dismissChatMenu();
+                    chooseChatGroup(target);
+                }), full());
+
         card.addView(floatingMenuRow(R.drawable.ms_archive,
                 getString(target.archived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive), TEXT, () -> {
                     dismissChatMenu();
@@ -1180,20 +1329,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     if (nowArchive) {
                         Toast.makeText(this, target.schedule != null || !target.later.isEmpty()
                                 ? R.string.chat_archived_scheduled : R.string.chat_archived, Toast.LENGTH_SHORT).show();
-                        if (target == ses) {
-                            Sessions.Session next = null;
-                            for (Sessions.Session s : hub.sessions.all) {
-                                if (s.parent.isEmpty() && !s.archived) {
-                                    next = s;
-                                    break;
-                                }
-                            }
-                            if (next != null) {
-                                switchToSession(next);
-                            } else {
-                                switchToSession(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
-                            }
-                        }
+                        if (target == ses) openNextActiveChat();
                     } else {
                         Toast.makeText(this, R.string.chat_unarchived, Toast.LENGTH_SHORT).show();
                     }
@@ -1470,6 +1606,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             dismissModelPopup();
             return;
         }
+        if (closeSidebarSelection()) return;
         if (!wideMode && sidebarOpen) {
             closeDrawer();
             return;
@@ -3939,8 +4076,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         boolean showSidebar = wideMode && sidebarOpen;
         int available = width - dp(this, 16);
         int minDoc = dp(this, 280), minChat = dp(this, 350);
-        if (hasDocument && (expandDocument || available - dp(this, 277) < minDoc + minChat)) showSidebar = false;
-        if (showSidebar) available -= dp(this, 277);
+        if (hasDocument && (expandDocument || available - dp(this, SIDEBAR_WIDTH + 1) < minDoc + minChat)) showSidebar = false;
+        if (showSidebar) available -= dp(this, SIDEBAR_WIDTH + 1);
         int requested = requestedDocumentWidth > 0 ? requestedDocumentWidth : Math.round(available * 0.46f);
         int previewWidth = DocumentPaneWidth.resolve(available, minDoc, minChat, requested);
         documentCanSplit = previewWidth > 0;
@@ -3963,7 +4100,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 documentPreview.setLayoutParams(params);
             }
         }
-        int chatWidth = width - (showSidebar ? dp(this, 277) : 0)
+        int chatWidth = width - (showSidebar ? dp(this, SIDEBAR_WIDTH + 1) : 0)
                 - (hasDocument && !fullDocument ? dp(this, 16) + previewWidth : 0);
         int messageWidth = (int) (Math.max(dp(this, 260), chatWidth) * 0.82f);
         if (maxBubble != messageWidth) {
@@ -4181,6 +4318,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 swipeToQuote(v, text);
                 acts.addView(replyAction(R.drawable.ms_format_quote, R.string.chat_quote, x -> quote(text)),
                         new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                Sessions.Session replyChat = ses;
+                acts.addView(replyAction(R.drawable.ms_download, R.string.chat_reply_export_md,
+                                x -> ReplyExport.markdown(this, replyChat.label(), text)),
+                        new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                acts.addView(replyAction(R.drawable.ms_share, R.string.chat_reply_share_pdf,
+                                x -> ReplyExport.sharePdf(this, replyChat.label(), text, () -> {})),
+                        new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                if (reply != null) {
+                    ImageButton star = replyAction(R.drawable.ms_star_outline, R.string.chat_star, x -> {
+                        hub.setStarred(replyChat, reply, !reply.starred);
+                        Ui.paintMessageStar(this, (ImageButton) x, reply.starred);
+                    });
+                    Ui.paintMessageStar(this, star, reply.starred);
+                    acts.addView(star, new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
+                }
                 if (reply != null && ses.parent.isEmpty()) {
                     acts.addView(replyAction(R.drawable.ms_call_split, R.string.chat_fork, x -> fork(reply)),
                             new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34)));
@@ -4326,6 +4478,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show();
                 }});
                 items.add(new Object[]{R.drawable.ms_format_quote, R.string.chat_quote, (Runnable) () -> quote(m.text)});
+            }
+            Sessions.Session messageChat = ses;
+            if (messageChat.messages.contains(m)) {
+                items.add(new Object[]{m.starred ? R.drawable.ms_star : R.drawable.ms_star_outline,
+                        m.starred ? R.string.chat_unstar : R.string.chat_star,
+                        (Runnable) () -> hub.setStarred(messageChat, m, !m.starred)});
             }
             boolean own = ses.parent.isEmpty() && ses.messages.contains(m);
             if (own && !ses.running) items.add(new Object[]{R.drawable.ms_edit, R.string.chat_edit, (Runnable) () -> editMessage(m)});

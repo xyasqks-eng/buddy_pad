@@ -36,6 +36,7 @@ final class Sessions {
         boolean scheduled;
         /** A user message the user edited (issue #44): the chat marks it so. */
         boolean edited;
+        boolean starred;
 
         Msg(Bubble.Kind kind, String text) {
             this(kind, text, null);
@@ -124,6 +125,7 @@ final class Sessions {
         boolean cut;
         /** Pinned to the top of the chat list. */
         boolean pinned;
+        String groupId = "";
         /** Archived: out of the chat list (it has an Archived section), the bubble and sharing; its schedules still run. */
         boolean archived;
         /** A helper (see Helpers): the id of the chat whose agent started it; "" for every other chat. */
@@ -193,6 +195,65 @@ final class Sessions {
         }
     }
 
+    static final class Group {
+        final String id;
+        String name;
+        boolean collapsed;
+
+        Group(String id, String name, boolean collapsed) {
+            this.id = id;
+            this.name = name;
+            this.collapsed = collapsed;
+        }
+    }
+
+    final List<Group> groups = new ArrayList<>();
+
+    Group group(String id) {
+        if (!id.isEmpty()) for (Group group : groups) if (id.equals(group.id)) return group;
+        return null;
+    }
+
+    Group addGroup(String name) {
+        Group group = new Group(UUID.randomUUID().toString(), name, false);
+        groups.add(group);
+        saveOrder();
+        return group;
+    }
+
+    void changeGroup(Group group, String name, boolean collapsed) {
+        if (!groups.contains(group)) return;
+        group.name = name;
+        group.collapsed = collapsed;
+        saveOrder();
+    }
+
+    void removeGroup(Group group) {
+        if (!groups.remove(group)) return;
+        for (Session session : all) {
+            if (!session.groupId.equals(group.id)) continue;
+            session.groupId = "";
+            write(session);
+        }
+        saveOrder();
+    }
+
+    private void loadGroups() {
+        try {
+            JSONArray saved = new JSONArray(sp.getString("chat_groups", "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject row = saved.optJSONObject(i);
+                if (row == null) continue;
+                String id = row.optString("id");
+                String name = ChatOrganization.groupName(row.optString("name"));
+                if (!id.isEmpty() && !name.isEmpty() && group(id) == null) {
+                    groups.add(new Group(id, name, row.optBoolean("collapsed")));
+                }
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+    }
+
     private final Context app;
     private final SharedPreferences sp;
     private final java.io.File dir;
@@ -214,6 +275,7 @@ final class Sessions {
         sp = c.getSharedPreferences("buddy_sessions", Context.MODE_PRIVATE);
         dir = new java.io.File(c.getFilesDir(), "chats");
         dir.mkdirs();
+        loadGroups();
         boolean older = load(); // chats from before Linux tools were per chat
         if (all.isEmpty()) create(Prefs.backend(c));
         String cur = sp.getString("current", null);
@@ -378,6 +440,16 @@ final class Sessions {
         JSONArray ids = new JSONArray();
         for (Session s : all) ids.put(s.id);
         SharedPreferences.Editor e = sp.edit().putString("order", ids.toString());
+        JSONArray savedGroups = new JSONArray();
+        for (Group group : groups) {
+            JSONObject row = new JSONObject();
+            try {
+                row.put("id", group.id).put("name", group.name).put("collapsed", group.collapsed);
+                savedGroups.put(row);
+            } catch (org.json.JSONException ignored) {
+            }
+        }
+        e.putString("chat_groups", savedGroups.toString());
         if (complete) e.remove("all"); // the chats from before 2.2.26 are all in files now
         if (current != null) e.putString("current", current.id); // none yet while the chats are first read
         e.apply();
@@ -447,6 +519,7 @@ final class Sessions {
             if (!m.linux.isEmpty()) mo.put("lx", new JSONArray(m.linux));
             if (m.scheduled) mo.put("s", true);
             if (m.edited) mo.put("e", true);
+            if (m.starred) mo.put("starred", true);
             msgs.put(mo);
         }
         JSONObject o = new JSONObject().put("id", s.id).put("backend", s.backend).put("title", s.title).put("model", s.model)
@@ -454,6 +527,7 @@ final class Sessions {
                 .put("interrupted", s.interrupted).put("incognito", s.incognito).put("dev", s.dev).put("awake", s.awake).put("keep_files", s.keepFiles).put("folder", s.folder).put("background", s.background).put("approvals", s.approvals).put("handover", s.handover == null ? "" : s.handover).put("reseed", s.reseed)
                 .put("handover_model", s.handoverModel).put("handover_effort", s.handoverEffort)
                 .put("pinned", s.pinned).put("archived", s.archived).put("updated", s.updated).put("cut", s.cut).put("parent", s.parent).put("slot", s.slot).put("messages", msgs);
+        if (!s.groupId.isEmpty()) o.put("chat_group", s.groupId);
         synchronized (s.apps) {
             if (!s.apps.isEmpty()) o.put("apps", new JSONArray(s.apps));
         }
@@ -511,6 +585,7 @@ final class Sessions {
         JSONArray apps = o.optJSONArray("apps");
         for (int i = 0; apps != null && i < apps.length(); i++) s.apps.add(apps.optString(i));
         s.pinned = o.optBoolean("pinned");
+        s.groupId = o.optString("chat_group");
         s.archived = o.optBoolean("archived");
         s.parent = o.optString("parent");
         s.slot = o.optInt("slot");
@@ -536,6 +611,7 @@ final class Sessions {
             if (lx != null) for (int k = 0; k < lx.length(); k++) msg.linux.add(lx.getString(k));
             msg.scheduled = m.optBoolean("s");
             msg.edited = m.optBoolean("e");
+            msg.starred = m.optBoolean("starred");
             s.messages.add(msg);
         }
         return s;

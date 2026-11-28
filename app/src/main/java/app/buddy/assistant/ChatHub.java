@@ -146,16 +146,38 @@ final class ChatHub {
 
     /** An archived chat leaves the list, the bubble and sharing, and keeps its schedules and history. */
     void setArchived(Sessions.Session ses, boolean on) {
-        ses.archived = on;
-        if (on) ses.pinned = false;
-        if (on && sessions.current == ses) { // the bubble shows the current chat: one that isn't archived
-            for (Sessions.Session s : sessions.all) {
-                if (s.archived) continue;
-                sessions.select(s);
-                break;
+        setArchived(java.util.Collections.singletonList(ses), on);
+    }
+
+    void setArchived(List<Sessions.Session> chats, boolean on) {
+        for (Sessions.Session chat : chats) {
+            if (!sessions.all.contains(chat)) continue;
+            chat.archived = on;
+            if (on) chat.pinned = false;
+            sessions.save(chat);
+        }
+        if (on && sessions.current != null && sessions.current.archived) {
+            for (Sessions.Session chat : sessions.all) {
+                if (!chat.archived && chat.parent.isEmpty()) {
+                    sessions.select(chat);
+                    break;
+                }
             }
         }
-        sessions.save(ses);
+        changed();
+    }
+
+    void setChatGroup(Sessions.Session chat, Sessions.Group group) {
+        if (!sessions.all.contains(chat) || (group != null && !sessions.groups.contains(group))) return;
+        chat.groupId = group == null ? "" : group.id;
+        sessions.save(chat);
+        changed();
+    }
+
+    void setStarred(Sessions.Session chat, Sessions.Msg message, boolean starred) {
+        if (!sessions.all.contains(chat) || !chat.messages.contains(message)) return;
+        message.starred = starred;
+        sessions.save(chat);
         changed();
     }
 
@@ -225,6 +247,16 @@ final class ChatHub {
     }
 
     void delete(Sessions.Session s) {
+        delete(java.util.Collections.singletonList(s));
+    }
+
+    void delete(List<Sessions.Session> chats) {
+        for (Sessions.Session chat : chats) deleteOne(chat);
+        changed();
+    }
+
+    private void deleteOne(Sessions.Session s) {
+        if (!sessions.all.contains(s)) return;
         savedFiles.remove(s.id);
         if (CodexLive.on(s)) CodexLive.end(null);
         StepLog.deleteChat(app, s.id);
@@ -250,11 +282,10 @@ final class ChatHub {
                 }
             }).start();
         }
-        if (s.parent.isEmpty()) for (Sessions.Session h : Helpers.of(this, s.id)) delete(h); // its helpers go with it
+        if (s.parent.isEmpty()) for (Sessions.Session h : Helpers.of(this, s.id)) deleteOne(h); // its helpers go with it
         sessions.remove(s);
         Schedules.cancelAll(app, s);
         Events.forget(app, s.id);
-        changed();
     }
 
     /** Sends a message. Returns an error text, or null when sent. */

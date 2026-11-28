@@ -1211,6 +1211,15 @@ final class Ui {
         return card;
     }
 
+    static void paintMessageStar(Context context, ImageButton icon, boolean starred) {
+        icon.setImageResource(starred ? R.drawable.ms_star : R.drawable.ms_star_outline);
+        icon.setImageTintList(ColorStateList.valueOf(starred ? ACCENT_TEXT : MUTED));
+        String label = context.getString(starred ? R.string.chat_unstar : R.string.chat_star);
+        icon.setContentDescription(label);
+        icon.setTooltipText(label);
+        icon.setSelected(starred);
+    }
+
     private static ImageButton codeHeaderBtn(Context c, int iconRes, String desc, int tint) {
         ImageButton b = new ImageButton(c);
         b.setImageResource(iconRes);
