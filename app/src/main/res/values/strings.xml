@@ -3202,4 +3202,5 @@
     <string name="web_preview_forward">Go forward</string>
     <string name="web_preview_reload">Reload page</string>
     <string name="web_preview_unavailable">The webpage stopped. Use Reload to open it again.</string>
+    <string name="document_preview_quote_short">Quote page</string>
 </resources>

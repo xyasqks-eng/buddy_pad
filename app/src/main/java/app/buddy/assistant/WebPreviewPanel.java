@@ -44,13 +44,14 @@ final class WebPreviewPanel extends LinearLayout {
         this.activity = activity;
         this.onTitle = onTitle;
         setOrientation(VERTICAL);
-        setBackgroundColor(BG);
+        setBackgroundColor(PreviewChrome.WORKSPACE);
 
         LinearLayout nav = row(activity);
+        nav.setBackgroundColor(PreviewChrome.SURFACE);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        nav.setPaddingRelative(dp(activity, 8), 0, dp(activity, 10), dp(activity, 7));
-        back = addControl(nav, R.drawable.ms_arrow_back, R.string.web_preview_back, this::goBack);
-        forward = addControl(nav, R.drawable.ms_arrow_back, R.string.web_preview_forward, () -> {
+        nav.setPaddingRelative(dp(activity, 8), dp(activity, 5), dp(activity, 10), dp(activity, 7));
+        back = addControl(nav, R.drawable.preview_arrow, R.string.web_preview_back, this::goBack);
+        forward = addControl(nav, R.drawable.preview_arrow, R.string.web_preview_forward, () -> {
             if (web != null && web.canGoForward()) web.goForward();
         });
         forward.setRotation(180);
@@ -63,14 +64,23 @@ final class WebPreviewPanel extends LinearLayout {
         address.setSingleLine(true);
         address.setSelectAllOnFocus(true);
         address.setTextSize(13);
-        address.setTextColor(TEXT);
-        address.setHintTextColor(MUTED);
+        address.setTextColor(PreviewChrome.TEXT);
+        address.setHintTextColor(PreviewChrome.SECONDARY);
+        address.setHighlightColor(0xffcfe0f3);
         address.setHint(R.string.web_preview_address);
         address.setContentDescription(activity.getString(R.string.web_preview_address));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_GO);
         address.setPaddingRelative(dp(activity, 10), 0, dp(activity, 10), 0);
-        address.setBackground(rounded(activity, CARD2, 10));
+        address.setBackground(outlined(activity, PreviewChrome.FIELD, 9, PreviewChrome.BORDER, 1));
+        address.setOnFocusChangeListener((v, focused) -> address.setBackground(outlined(activity,
+                PreviewChrome.FIELD, 9, focused ? PreviewChrome.ACCENT : PreviewChrome.BORDER, 1)));
+        android.graphics.drawable.Drawable cursor = address.getTextCursorDrawable();
+        if (cursor != null) {
+            cursor = cursor.mutate();
+            cursor.setTint(PreviewChrome.ACCENT);
+            address.setTextCursorDrawable(cursor);
+        }
         LayoutParams addressParams = new LayoutParams(0, dp(activity, 36), 1);
         addressParams.setMarginStart(dp(activity, 3));
         nav.addView(address, addressParams);
@@ -90,23 +100,27 @@ final class WebPreviewPanel extends LinearLayout {
         });
         setFocusableInTouchMode(true);
         addView(nav, full());
+        View line = new View(activity);
+        line.setBackgroundColor(PreviewChrome.BORDER);
+        addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 1)));
 
         viewport = new FrameLayout(activity);
-        viewport.setBackgroundColor(CARD);
-        addView(viewport, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+        viewport.setBackground(rounded(activity, PreviewChrome.SURFACE, 9));
+        viewport.setClipToOutline(true);
+        LayoutParams webSpace = new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1);
+        int inset = dp(activity, 9);
+        webSpace.setMargins(inset, inset, inset, inset);
+        addView(viewport, webSpace);
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
-        progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        progress.setProgressTintList(ColorStateList.valueOf(PreviewChrome.ACCENT));
         progress.setVisibility(INVISIBLE);
         requestFocus();
         navigate(url);
     }
 
     private ImageButton addControl(LinearLayout nav, int icon, int label, Runnable tap) {
-        String description = activity.getString(label);
-        ImageButton button = iconButton(activity, icon, description, MUTED);
-        button.setTooltipText(description);
-        button.setOnClickListener(v -> tap.run());
+        ImageButton button = PreviewChrome.button(activity, icon, label, tap);
         nav.addView(button, new LayoutParams(dp(activity, 36), dp(activity, 38)));
         return button;
     }
@@ -136,7 +150,7 @@ final class WebPreviewPanel extends LinearLayout {
     private void installWebView() {
         WebView browser = new WebView(activity);
         web = browser;
-        browser.setBackgroundColor(0xffffffff);
+        browser.setBackgroundColor(PreviewChrome.SURFACE);
         WebSettings settings = browser.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -196,21 +210,16 @@ final class WebPreviewPanel extends LinearLayout {
     }
 
     private void paintNavigation() {
-        setEnabled(back, web != null && web.canGoBack());
-        setEnabled(forward, web != null && web.canGoForward());
+        back.setEnabled(web != null && web.canGoBack());
+        forward.setEnabled(web != null && web.canGoForward());
         refresh.setEnabled(target != null);
-    }
-
-    private void setEnabled(ImageButton button, boolean enabled) {
-        button.setEnabled(enabled);
-        button.setAlpha(enabled ? 1f : .34f);
     }
 
     private void showUnavailable() {
         destroyWebView();
         progress.setVisibility(INVISIBLE);
         viewport.removeAllViews();
-        TextView error = text(activity, activity.getString(R.string.web_preview_unavailable), 14, MUTED);
+        TextView error = text(activity, activity.getString(R.string.web_preview_unavailable), 14, PreviewChrome.SECONDARY);
         error.setGravity(Gravity.CENTER);
         error.setPadding(dp(activity, 16), 0, dp(activity, 16), 0);
         viewport.addView(error, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));

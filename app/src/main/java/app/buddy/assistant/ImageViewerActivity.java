@@ -92,6 +92,8 @@ public final class ImageViewerActivity extends Activity {
         private final GestureDetector gestDet;
         private final Bitmap bmp;
         private final boolean alignTop;
+        private final android.graphics.Paint paper = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF paperBounds = new android.graphics.RectF();
         private float baseScale = 1f, minScale = 1f, maxScale = 5f;
         private float lastX, lastY;
         private boolean dragging;
@@ -159,6 +161,19 @@ public final class ImageViewerActivity extends Activity {
                 matrix.postTranslate(dx, dy);
                 setImageMatrix(matrix);
             }
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            if (alignTop) {
+                paperBounds.set(0, 0, bmp.getWidth(), bmp.getHeight());
+                matrix.mapRect(paperBounds);
+                float shadow = Ui.dp(getContext(), 2);
+                paperBounds.offset(0, shadow);
+                paper.setColor(0x1828384d);
+                canvas.drawRect(paperBounds, paper);
+            }
+            super.onDraw(canvas);
         }
 
         private void fixBounds() {

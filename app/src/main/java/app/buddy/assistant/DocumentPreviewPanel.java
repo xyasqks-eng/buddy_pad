@@ -36,7 +36,8 @@ final class DocumentPreviewPanel extends LinearLayout {
     private final TextView title, pageNumber;
     private final ImageView sourceIcon;
     private WebPreviewPanel webPreview;
-    private final ImageButton expand, external, previous, next, quote;
+    private final ImageButton expand, external, previous, next;
+    private final TextView quote;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService thumbnails = Executors.newSingleThreadExecutor();
     private BiConsumer<String, String> onQuote;
@@ -55,52 +56,62 @@ final class DocumentPreviewPanel extends LinearLayout {
         super(activity);
         this.activity = activity;
         setOrientation(VERTICAL);
-        setBackgroundColor(BG);
+        setBackgroundColor(PreviewChrome.SURFACE);
 
         LinearLayout top = row(activity);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPaddingRelative(dp(activity, 10), 0, dp(activity, 5), 0);
-        sourceIcon = icon(activity, R.drawable.ms_description, ACCENT_TEXT, 16);
+        top.setPaddingRelative(dp(activity, 12), 0, dp(activity, 7), 0);
+        sourceIcon = icon(activity, R.drawable.ms_description, PreviewChrome.ACCENT, 16);
         FrameLayout chip = new FrameLayout(activity);
-        chip.setBackground(rounded(activity, CARD2, 9));
+        chip.setBackground(rounded(activity, PreviewChrome.ACCENT_BG, 9));
         chip.addView(sourceIcon, new FrameLayout.LayoutParams(dp(activity, 16), dp(activity, 16), Gravity.CENTER));
         top.addView(chip, new LayoutParams(dp(activity, 28), dp(activity, 28)));
         title = single(title(activity, "", 13));
+        title.setTextColor(PreviewChrome.TEXT);
         title.setPaddingRelative(dp(activity, 8), 0, 0, 0);
         top.addView(title, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        external = button(R.drawable.ms_open_in_new, R.string.document_preview_external, () -> {
+        external = PreviewChrome.button(activity, R.drawable.preview_external, R.string.document_preview_external, () -> {
             if (onExternal != null) onExternal.run();
         });
         top.addView(external, toolSize());
-        expand = button(R.drawable.ms_open_in_full, R.string.document_preview_expand, toggleFull);
+        expand = PreviewChrome.button(activity, R.drawable.preview_expand, R.string.document_preview_expand, toggleFull);
         top.addView(expand, toolSize());
-        top.addView(button(R.drawable.ms_close, R.string.document_preview_close, close), toolSize());
-        addView(top, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 46)));
+        top.addView(PreviewChrome.button(activity, R.drawable.preview_close, R.string.document_preview_close, close), toolSize());
+        addView(top, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 48)));
 
         content = new FrameLayout(activity);
-        content.setBackgroundColor(CARD);
+        content.setBackgroundColor(PreviewChrome.WORKSPACE);
 
         pagination = row(activity);
         pagination.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        pagination.setPaddingRelative(dp(activity, 6), 0, dp(activity, 6), dp(activity, 6));
-        previous = button(R.drawable.ms_arrow_back, R.string.document_preview_previous, () -> showPage(pageIndex - 1));
+        pagination.setPaddingRelative(dp(activity, 9), 0, dp(activity, 12), dp(activity, 7));
+        previous = PreviewChrome.button(activity, R.drawable.preview_arrow,
+                R.string.document_preview_previous, () -> showPage(pageIndex - 1));
         pagination.addView(previous, toolSize());
-        pageNumber = text(activity, "", 14, TEXT);
+        pageNumber = text(activity, "", 13, PreviewChrome.TEXT);
         pageNumber.setGravity(Gravity.CENTER);
-        pageNumber.setTextSize(13);
-        pageNumber.setBackground(rounded(activity, CARD2, 9));
+        pageNumber.setBackground(PreviewChrome.press(activity, PreviewChrome.FIELD));
         pageNumber.setOnClickListener(v -> pickPage());
         pagination.addView(pageNumber, new LayoutParams(dp(activity, 76), dp(activity, 32)));
-        next = button(R.drawable.ms_arrow_back, R.string.document_preview_next, () -> showPage(pageIndex + 1));
+        next = PreviewChrome.button(activity, R.drawable.preview_arrow,
+                R.string.document_preview_next, () -> showPage(pageIndex + 1));
         next.setRotation(180f);
         pagination.addView(next, toolSize());
         pagination.addView(new View(activity), new LayoutParams(0, 1, 1));
-        quote = button(R.drawable.ms_format_quote, R.string.document_preview_quote, this::quotePage);
-        pagination.addView(quote, toolSize());
+        quote = text(activity, activity.getString(R.string.document_preview_quote_short), 12, PreviewChrome.ACCENT);
+        quote.setGravity(Gravity.CENTER);
+        quote.setTooltipText(activity.getString(R.string.document_preview_quote));
+        quote.setPaddingRelative(dp(activity, 9), 0, dp(activity, 9), 0);
+        quote.setBackground(PreviewChrome.press(activity, PreviewChrome.ACCENT_BG));
+        quote.setOnClickListener(v -> quotePage());
+        quote.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
+                new int[]{PreviewChrome.DISABLED, PreviewChrome.ACCENT}));
+        pagination.addView(quote, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(activity, 32)));
         pagination.setVisibility(GONE);
         addView(pagination, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 42)));
         View line = new View(activity);
-        line.setBackgroundColor(LINE);
+        line.setBackgroundColor(PreviewChrome.BORDER);
         addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, dp(activity, 1)));
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
     }
@@ -109,21 +120,12 @@ final class DocumentPreviewPanel extends LinearLayout {
         return new LayoutParams(dp(activity, 36), dp(activity, 38));
     }
 
-    private ImageButton button(int icon, int label, Runnable action) {
-        String description = activity.getString(label);
-        ImageButton button = iconButton(activity, icon, description, MUTED);
-        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        button.setTooltipText(description);
-        button.setOnClickListener(v -> action.run());
-        return button;
-    }
-
     void setViewMode(boolean canSplit, boolean full) {
         expand.setVisibility(canSplit ? VISIBLE : GONE);
         String label = activity.getString(full ? R.string.document_preview_split : R.string.document_preview_expand);
         expand.setContentDescription(label);
         expand.setTooltipText(label);
-        expand.setImageResource(full ? R.drawable.ms_sidebar_menu : R.drawable.ms_open_in_full);
+        expand.setImageResource(full ? R.drawable.preview_split : R.drawable.preview_expand);
     }
 
     void open(File file, String name, String linuxChat, int index, Runnable externalOpen, BiConsumer<String, String> quotePage) {
@@ -191,8 +193,7 @@ final class DocumentPreviewPanel extends LinearLayout {
         visiblePage = null;
         previous.setEnabled(index > 0);
         next.setEnabled(index < document.count - 1);
-        previous.setAlpha(index > 0 ? 1f : 0.36f);
-        next.setAlpha(index < document.count - 1 ? 1f : 0.36f);
+
         pageNumber.setText((index + 1) + " / " + document.count);
         pageNumber.setContentDescription(activity.getString(R.string.document_preview_choose_page, index + 1, document.count));
         pagination.setVisibility(VISIBLE);
@@ -213,7 +214,7 @@ final class DocumentPreviewPanel extends LinearLayout {
                     ImageViewerActivity.ZoomImageView image = new ImageViewerActivity.ZoomImageView(activity, rendered.image, null, true);
                     image.setContentDescription(activity.getString(R.string.document_preview_page, index + 1));
                     FrameLayout.LayoutParams page = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-                    int inset = dp(activity, 12);
+                    int inset = dp(activity, 16);
                     page.setMargins(inset, inset, inset, inset);
                     content.addView(image, page);
                     visiblePage = rendered.image;
@@ -257,12 +258,14 @@ final class DocumentPreviewPanel extends LinearLayout {
     private void showLoading() {
         content.removeAllViews();
         int size = dp(activity, 36);
-        content.addView(new ProgressBar(activity), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        ProgressBar progress = new ProgressBar(activity);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(PreviewChrome.ACCENT));
+        content.addView(progress, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
     }
 
     private void showError() {
         content.removeAllViews();
-        TextView message = text(activity, activity.getString(R.string.document_preview_error), 14, MUTED);
+        TextView message = text(activity, activity.getString(R.string.document_preview_error), 14, PreviewChrome.SECONDARY);
         message.setGravity(Gravity.CENTER);
         message.setPadding(dp(activity, 18), 0, dp(activity, 18), 0);
         content.addView(message, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -271,7 +274,7 @@ final class DocumentPreviewPanel extends LinearLayout {
     private void showWord(String body) {
         try {
             WebView web = new WebView(activity);
-            web.setBackgroundColor(0xfffcfbf8);
+            web.setBackgroundColor(PreviewChrome.SURFACE);
             web.getSettings().setAllowFileAccess(false);
             web.getSettings().setAllowContentAccess(false);
             web.getSettings().setBuiltInZoomControls(true);
@@ -281,7 +284,7 @@ final class DocumentPreviewPanel extends LinearLayout {
             String head = "<!doctype html><html><head><meta charset='utf-8'>"
                     + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                     + "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
-                    + "<style>body{margin:0 auto;padding:18px;max-width:760px;color:#22252b;background:#fcfbf8;"
+                    + "<style>body{margin:0 auto;padding:18px;max-width:760px;color:#22252b;background:#ffffff;"
                     + "font:16px/1.6 sans-serif;overflow-wrap:anywhere}p{margin:0 0 .85em;white-space:pre-wrap}"
                     + "h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.1em 0 .5em}h1:first-child{margin-top:0}"
                     + "img{max-width:100%;height:auto}table{max-width:100%;border-collapse:collapse;margin:0 0 1em}"
@@ -302,7 +305,12 @@ final class DocumentPreviewPanel extends LinearLayout {
             });
             content.removeAllViews();
             wordView = web;
-            content.addView(web, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            web.setBackground(rounded(activity, PreviewChrome.SURFACE, 8));
+            web.setClipToOutline(true);
+            FrameLayout.LayoutParams page = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+            int inset = dp(activity, 12);
+            page.setMargins(inset, inset, inset, inset);
+            content.addView(web, page);
             web.loadUrl(origin);
         } catch (RuntimeException error) {
             showError();
@@ -313,6 +321,8 @@ final class DocumentPreviewPanel extends LinearLayout {
         if (document == null || document.count == 0 || pagePicker != null) return;
         final DocumentPages source = document;
         ListView list = new ListView(activity);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(PreviewChrome.BORDER));
+        list.setDividerHeight(dp(activity, 1));
         list.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return source.count; }
             @Override public Object getItem(int position) { return position; }
@@ -325,7 +335,7 @@ final class DocumentPreviewPanel extends LinearLayout {
             }
         });
         list.setSelection(pageIndex);
-        pagePicker = new AlertDialog.Builder(activity).setTitle(R.string.document_preview_thumbnails)
+        pagePicker = new AlertDialog.Builder(activity, android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(R.string.document_preview_thumbnails)
                 .setView(list).setNegativeButton(R.string.document_preview_close, null).create();
         pagePicker.setOnDismissListener(dialog -> {
             if (pagePicker == dialog) {
@@ -352,9 +362,9 @@ final class DocumentPreviewPanel extends LinearLayout {
             setPaddingRelative(dp(activity, 16), dp(activity, 6), dp(activity, 16), dp(activity, 6));
             image = new ImageView(activity);
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setBackgroundColor(CARD2);
+            image.setBackgroundColor(PreviewChrome.FIELD);
             addView(image, new LayoutParams(dp(activity, 108), dp(activity, 68)));
-            label = text(activity, "", 15, TEXT);
+            label = text(activity, "", 15, PreviewChrome.TEXT);
             label.setPaddingRelative(dp(activity, 12), 0, 0, 0);
             addView(label);
         }
@@ -365,7 +375,7 @@ final class DocumentPreviewPanel extends LinearLayout {
             int generation = thumbnailGeneration;
             image.setImageDrawable(null);
             label.setText(activity.getString(R.string.document_preview_page, index + 1));
-            label.setTextColor(index == pageIndex ? ACCENT_TEXT : TEXT);
+            label.setTextColor(index == pageIndex ? PreviewChrome.ACCENT : PreviewChrome.TEXT);
             task = thumbnails.submit(() -> {
                 try {
                     Bitmap preview = source.render(index, 240).image;

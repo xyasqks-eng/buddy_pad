@@ -4020,14 +4020,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void addDocumentPreview(LinearLayout split) {
         FrameLayout divider = new FrameLayout(this);
-        divider.setBackgroundColor(BG);
+        divider.setBackgroundColor(PreviewChrome.WORKSPACE);
         divider.setContentDescription(getString(R.string.document_preview_resize));
         divider.setFocusable(true);
         View line = new View(this);
-        line.setBackgroundColor(LINE);
+        line.setBackgroundColor(PreviewChrome.BORDER);
         divider.addView(line, new FrameLayout.LayoutParams(dp(this, 1), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         View handle = new View(this);
-        handle.setBackground(rounded(this, MUTED, 3));
+        handle.setBackground(rounded(this, PreviewChrome.GRIP, 3));
         divider.addView(handle, new FrameLayout.LayoutParams(dp(this, 3), dp(this, 30), Gravity.CENTER));
         android.view.PointerIcon pointer = android.view.PointerIcon.getSystemIcon(this,
                 android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW);
@@ -4219,13 +4219,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         form.setPaddingRelative(dp(this, 20), dp(this, 4), dp(this, 20), 0);
         EditText address = new EditText(this);
         address.setSingleLine(true);
-        address.setTextColor(TEXT);
-        address.setHintTextColor(MUTED);
+        address.setTextColor(PreviewChrome.TEXT);
+        address.setHintTextColor(PreviewChrome.SECONDARY);
         address.setHint(R.string.web_preview_address_example);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_GO);
         form.addView(address, full());
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this).setTitle(R.string.web_preview_open)
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle(R.string.web_preview_open)
                 .setView(form).setPositiveButton(R.string.web_preview_go, null)
                 .setNegativeButton(android.R.string.cancel, null).create();
         Runnable go = () -> {
