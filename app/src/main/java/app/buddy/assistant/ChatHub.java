@@ -305,7 +305,7 @@ final class ChatHub {
         viewing.remove(s);
         final String id = s.id;
         final boolean keep = s.keepFiles && !s.incognito && s.parent.isEmpty() && !s.sideChat && Linux.installed(app);
-        final boolean helperDev = !s.parent.isEmpty() && s.dev;
+        final boolean helperDev = !s.parent.isEmpty() && s.dev && !s.collabSharedFolder;
         final String helperDir = helperDev ? Helpers.folder(id) : null;
         // File moves and Linux cleanups can touch slow storage: never block the UI thread when deleting a chat.
         new Thread(() -> {
@@ -418,6 +418,9 @@ final class ChatHub {
                     : R.string.hub_accessibility_off);
         }
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
+        if (prompt == null && !rule && Collab.activeFor(app, ses)) {
+            forAgent = Collab.buildCoordinatorPrompt(app, ses) + "\n\n---\n\n" + forAgent;
+        }
         // the chat was switched to this agent: it begins anew, with the chat so far (before this message is added)
         // or it's a fork, or the user edited a message (issue #44): the agent starts fresh with the chat up to here
         final boolean fresh = ses.handover != null || ses.reseed;
@@ -732,6 +735,25 @@ final class ChatHub {
     /** Turn a chat's Linux tools on or off; the next message uses them (a running one keeps what it started with). */
     void setDev(Sessions.Session ses, boolean on) {
         ses.dev = on;
+        sessions.save(ses);
+        changed();
+    }
+
+    /** Turn multi-model collaboration on/off for this chat and optionally set its mode override. */
+    void setCollab(Sessions.Session ses, boolean on, String mode) {
+        if (ses == null) return;
+        ses.collab = on;
+        if (mode != null) ses.collabMode = mode;
+        sessions.save(ses);
+        changed();
+    }
+
+    /** Clear the shared multi-model collaboration board for this chat. */
+    void clearCollabLog(Sessions.Session ses) {
+        if (ses == null) return;
+        synchronized (ses.collabLog) {
+            ses.collabLog.clear();
+        }
         sessions.save(ses);
         changed();
     }
@@ -1671,6 +1693,13 @@ final class ChatHub {
                 return BuddyApp.str(R.string.hub_tool_delegate, names.toString());
             }
             case "subagents": return BuddyApp.str(R.string.hub_tool_helpers);
+            case "team_ask": {
+                String who = in.optString("name", "");
+                if (who.isEmpty()) who = in.optString("role", "");
+                if (who.isEmpty()) who = in.optString("agent", "");
+                return BuddyApp.str(R.string.hub_tool_team_ask, who.isEmpty() ? "teammate" : clip(who, 24));
+            }
+            case "team_discuss": return BuddyApp.str(R.string.hub_tool_team_discuss, said(full, in.optString("topic"), 40));
             case "schedule_message": return BuddyApp.str(R.string.hub_tool_schedule_message, said(full, in.optString("message"), 40));
             case "add_notification_rule": return BuddyApp.str(R.string.hub_tool_add_rule, in.optString("app"));
             case "list_scheduled": return BuddyApp.str(R.string.hub_tool_list_scheduled);

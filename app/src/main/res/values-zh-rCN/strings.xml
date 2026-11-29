@@ -2920,4 +2920,63 @@
 
     <string name="bubble_quick_switch">快速切换对话</string>
     <string name="bubble_waiting_chats">等待确认</string>
+
+    <string name="picker_set_default">设为新对话默认</string>
+    <string name="picker_is_default">已是新对话默认</string>
+    <string name="picker_default_saved">新建对话已默认使用 %1$s · %2$s</string>
+    <string name="picker_default_effort_title">默认思考强度（%1$s）</string>
+
+    <string name="hub_tool_team_ask">正在协同队友：%1$s</string>
+    <string name="hub_tool_team_discuss">多模型讨论：%1$s</string>
+
+    <string name="collab_title">多模型协同</string>
+    <string name="collab_lead">让多个已登录模型（如反重力与 Codex）按角色分工配合、互相讨论与挑错；每个对话默认关闭，由你手动开启。</string>
+    <string name="collab_settings_row">协同分工工作台</string>
+    <string name="collab_status_on">已启用 · %1$s</string>
+    <string name="collab_status_off">已关闭</string>
+    <string name="collab_master_switch">启用多模型协同功能</string>
+    <string name="collab_master_info">在聊天顶部显示「协同」手动开关；新对话默认不开启，不消耗多余额度。</string>
+    <string name="collab_default_mode">默认协作模式</string>
+    <string name="collab_mode_brain_hand_short">大脑+手</string>
+    <string name="collab_mode_roundtable_short">双脑互评</string>
+    <string name="collab_mode_auto_short">自由分工</string>
+    <string name="collab_mode_brain_hand_desc">大脑负责拆解规划与验收，手负责写代码/排错/验证并保留上下文迭代修改。</string>
+    <string name="collab_mode_roundtable_desc">多个模型先各自独立分析，再在共享讨论板上互相点评、纠错，最后汇总结论。</string>
+    <string name="collab_mode_auto_desc">由当前主模型视任务复杂度自由调度「手」「审查员」或发起多轮讨论。</string>
+    <string name="collab_participants_title">允许参与协同的模型</string>
+    <string name="collab_agent_ready_on">已允许参与协同</string>
+    <string name="collab_agent_ready_off">暂不参与协同</string>
+    <string name="collab_agent_need_signin">需先登录该 Agent</string>
+    <string name="collab_roles_title">角色分工配置</string>
+    <string name="collab_role_brain">大脑（总策划 / 统筹）</string>
+    <string name="collab_role_hand">手（执行 / 写代码与排错）</string>
+    <string name="collab_role_reviewer">审查员（质检 / 挑刺）</string>
+    <string name="collab_role_brain_desc">负责理解需求、方案设计、数学与逻辑推导、协调队友并汇总最终答复。</string>
+    <string name="collab_role_hand_desc">负责具体写代码、脚本调试、运行验证并按大脑反馈连续修改。</string>
+    <string name="collab_role_reviewer_desc">负责查漏补缺、代码审计、公式验算和提出不同视角的第二意见。</string>
+    <string name="collab_role_agent_default">跟随该 Agent 默认模型</string>
+    <string name="collab_unavailable">未就绪</string>
+    <string name="collab_reset_roles">恢复推荐分工</string>
+    <string name="collab_reset_done">已恢复推荐分工配置</string>
+    <string name="collab_comm_title">模型间交流与安全设置</string>
+    <string name="collab_discuss_switch">允许模型之间多轮互相交流</string>
+    <string name="collab_discuss_info">模型可以在共享讨论板上看到彼此发言，直接进行点评、反驳与补充。</string>
+    <string name="collab_max_rounds">最多互聊轮数</string>
+    <string name="collab_write_project_switch">允许「手」直接修改当前项目文件</string>
+    <string name="collab_write_project_info">仅在开启 Linux tools 时生效；关闭时队友仅在隔离目录汇报方案与补丁。</string>
+    <string name="collab_pick_agent">负责该角色的 Agent</string>
+    <string name="collab_pick_model">该角色使用的模型</string>
+    <string name="collab_effort_unsupported">该模型暂无独立的思考强度档位。</string>
+    <string name="collab_specialty_label">擅长方向说明</string>
+    <string name="collab_save_role">保存角色设置</string>
+    <string name="collab_chip_off">协同</string>
+    <string name="collab_chip_on">协同 · %1$s</string>
+    <string name="collab_sheet_info">手动开关当前对话的多模型协同。关闭时仅使用当前单模型，不调用其他模型。</string>
+    <string name="collab_chat_switch">在本对话开启多模型协同</string>
+    <string name="collab_chat_switch_info">开启后，下一条消息起主模型可按分工调动队友或发起模型互评。</string>
+    <string name="collab_configure_btn">前往设置分工与参与模型 →</string>
+    <string name="collab_new_chat_switch">本对话开启多模型协同</string>
+    <string name="collab_new_chat_info">默认关闭以节省额度，需要模型配合时可手动打开。</string>
+    <string name="collab_panel_title">模型协作记录（%1$d）</string>
+    <string name="collab_clear_board">清空</string>
 </resources>

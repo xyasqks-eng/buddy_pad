@@ -3222,4 +3222,63 @@
 
     <string name="bubble_quick_switch">Switch chat</string>
     <string name="bubble_waiting_chats">Waiting</string>
+
+    <string name="picker_set_default">Set as new-chat default</string>
+    <string name="picker_is_default">Default for new chats</string>
+    <string name="picker_default_saved">New chats now default to %1$s · %2$s</string>
+    <string name="picker_default_effort_title">Default reasoning effort (%1$s)</string>
+
+    <string name="hub_tool_team_ask">Asking teammate %1$s</string>
+    <string name="hub_tool_team_discuss">Team discussion: %1$s</string>
+
+    <string name="collab_title">Multi-Model Collaboration</string>
+    <string name="collab_lead">Combine multiple agents (such as Antigravity and Codex) by assigning roles, letting them discuss and review each other’s work, and keeping collaboration opt-in per chat.</string>
+    <string name="collab_settings_row">Collaboration workbench</string>
+    <string name="collab_status_on">On · %1$s</string>
+    <string name="collab_status_off">Off</string>
+    <string name="collab_master_switch">Enable multi-model collaboration</string>
+    <string name="collab_master_info">Shows the manual Collab toggle in chats. Off by default per chat until you turn it on.</string>
+    <string name="collab_default_mode">Default workflow mode</string>
+    <string name="collab_mode_brain_hand_short">Brain + Hand</string>
+    <string name="collab_mode_roundtable_short">Roundtable</string>
+    <string name="collab_mode_auto_short">Auto</string>
+    <string name="collab_mode_brain_hand_desc">Brain plans and reviews; Hand writes code, runs checks, and iterates with context preserved.</string>
+    <string name="collab_mode_roundtable_desc">Participating models analyze independently and critique each other in rounds before synthesizing.</string>
+    <string name="collab_mode_auto_desc">Coordinator freely decides when to consult Hand, Reviewer, or run a multi-model discussion.</string>
+    <string name="collab_participants_title">Participating agents</string>
+    <string name="collab_agent_ready_on">Allowed to join collaboration</string>
+    <string name="collab_agent_ready_off">Paused from collaboration</string>
+    <string name="collab_agent_need_signin">Sign in to this agent first</string>
+    <string name="collab_roles_title">Team roles &amp; specialties</string>
+    <string name="collab_role_brain">Brain (Planner)</string>
+    <string name="collab_role_hand">Hand (Executor)</string>
+    <string name="collab_role_reviewer">Reviewer (Critic)</string>
+    <string name="collab_role_brain_desc">Plans architecture, handles math/reasoning, coordinates teammates, and synthesizes final answers.</string>
+    <string name="collab_role_hand_desc">Implements code, edits scripts, debugs errors, and runs verification steps.</string>
+    <string name="collab_role_reviewer_desc">Reviews work, hunts edge cases/bugs, verifies derivations, and gives second opinions.</string>
+    <string name="collab_role_agent_default">Follow agent default</string>
+    <string name="collab_unavailable">unavailable</string>
+    <string name="collab_reset_roles">Reset recommended roles</string>
+    <string name="collab_reset_done">Recommended roles restored</string>
+    <string name="collab_comm_title">Inter-model communication &amp; safety</string>
+    <string name="collab_discuss_switch">Allow multi-round inter-model discussion</string>
+    <string name="collab_discuss_info">Models see each other’s replies on the shared board and debate/critique directly.</string>
+    <string name="collab_max_rounds">Max discussion rounds</string>
+    <string name="collab_write_project_switch">Allow Hand to edit current project files</string>
+    <string name="collab_write_project_info">Only applies when Linux tools are ON. Off = teammates report diffs/proposals in isolated folders.</string>
+    <string name="collab_pick_agent">Assigned agent</string>
+    <string name="collab_pick_model">Model for this role</string>
+    <string name="collab_effort_unsupported">This model does not expose separate effort levels.</string>
+    <string name="collab_specialty_label">Specialty note</string>
+    <string name="collab_save_role">Save role</string>
+    <string name="collab_chip_off">Collab</string>
+    <string name="collab_chip_on">Collab · %1$s</string>
+    <string name="collab_sheet_info">Turn on multi-model collaboration for this chat. While off, only the active model runs.</string>
+    <string name="collab_chat_switch">Enable collaboration in this chat</string>
+    <string name="collab_chat_switch_info">Allows the coordinator to invoke teammates and inter-model discussion on your next message.</string>
+    <string name="collab_configure_btn">Configure roles &amp; models →</string>
+    <string name="collab_new_chat_switch">Enable multi-model collaboration</string>
+    <string name="collab_new_chat_info">Off by default to save quota; turn on when you want models to team up.</string>
+    <string name="collab_panel_title">Team collaboration (%1$d)</string>
+    <string name="collab_clear_board">Clear</string>
 </resources>

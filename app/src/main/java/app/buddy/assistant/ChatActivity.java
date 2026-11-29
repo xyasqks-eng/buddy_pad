@@ -193,6 +193,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams bcp = wrap();
         bcp.setMarginStart(dp(this, 5));
         chips.addView(bgChip, bcp);
+        collabChip = protect(row(this));
+        collabChip.setGravity(Gravity.CENTER_VERTICAL);
+        collabChip.setPaddingRelative(dp(this, 7), dp(this, 3), dp(this, 7), dp(this, 3));
+        ImageView collabIcon = icon(this, R.drawable.ms_forum, MUTED, 13);
+        collabChip.addView(collabIcon, new LinearLayout.LayoutParams(dp(this, 13), dp(this, 13)));
+        TextView collabTv = single(text(this, getString(R.string.collab_chip_off), 11, MUTED));
+        collabTv.setTypeface(sans(this, 500));
+        collabTv.setPaddingRelative(dp(this, 4), 0, 0, 0);
+        collabChip.addView(collabTv);
+        collabChip.setOnClickListener(v -> collabSheet());
+        LinearLayout.LayoutParams ccp = wrap();
+        ccp.setMarginStart(dp(this, 5));
+        chips.addView(collabChip, ccp);
         LinearLayout.LayoutParams cp = wrap();
         cp.topMargin = dp(this, 3);
         titles.addView(chips, cp);
@@ -1141,11 +1154,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final boolean[] dev = {Prefs.devMode(this)};
         LinearLayout sw = protect(switchRow(this, getString(R.string.chat_linux_tools),
                 getString(R.string.chat_linux_tools_info), dev[0], on -> dev[0] = on));
-        sw.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 12));
+        sw.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 8));
         c.addView(sw, full());
+        final boolean[] collabOn = {false};
+        if (Prefs.collabEnabled(this)) {
+            LinearLayout csw = protect(switchRow(this, getString(R.string.collab_new_chat_switch),
+                    getString(R.string.collab_new_chat_info), false, on -> collabOn[0] = on));
+            csw.setPaddingRelative(dp(this, 4), dp(this, 2), dp(this, 4), dp(this, 10));
+            c.addView(csw, full());
+        }
         String def = Prefs.backend(this);
         for (Account acc : Account.ALL) {
-            String[] a = {acc.agent, acc.name(), acc.tagline()};
+            String defModel = Models.agentDefault(acc.agent);
+            String defEffort = Models.agentDefaultEffort(acc.agent);
+            String sub = acc.tagline();
+            if (!defModel.isEmpty() || !defEffort.isEmpty()) {
+                String mName = defModel.isEmpty() ? getString(R.string.models_default) : Models.label(acc.agent, defModel);
+                sub = mName + (defEffort.isEmpty() ? "" : " · " + Models.effortDisplay(defEffort));
+            }
+            String[] a = {acc.agent, acc.name(), sub};
             boolean ready = SetupState.signedIn(this, acc.agent);
             if (!ready) a[2] = getString(SetupState.installed(this, acc.agent) ? R.string.main_new_chat_not_signed_in
                     : R.string.main_new_chat_not_installed);
@@ -1172,8 +1199,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
             r.setOnClickListener(v -> {
                 d[0].dismiss();
-                if (ready) switchToSession(hub.create(a[0], true, dev[0]));
-                else startActivity(new Intent(this, SignInActivity.class).putExtra("agent", a[0]));
+                if (ready) {
+                    Sessions.Session created = hub.create(a[0], true, dev[0]);
+                    if (collabOn[0] && Prefs.collabEnabled(this)) hub.setCollab(created, true, null);
+                    switchToSession(created);
+                } else startActivity(new Intent(this, SignInActivity.class).putExtra("agent", a[0]));
             });
             c.addView(r, full());
         }
@@ -1608,26 +1638,40 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (!ownScreen) ownApp = null;
         // this chat's own card only once an app is on its screen: a screen it opened and left empty is a black picture
         boolean own = ownScreen && ownApp != null;
-        StringBuilder ids = new StringBuilder(parent == null ? "" : "p" + parent.label()).append(own ? "own|" : "");
-        for (Sessions.Session h : l) ids.append(h.id).append('|');
-        if (!ids.toString().equals(helpersShown)) { // other sub-agents: the box from scratch
+        int logCount;
+        synchronized (ses.collabLog) {
+            logCount = ses.collabLog.size();
+        }
+        StringBuilder ids = new StringBuilder(parent == null ? "" : "p" + parent.label()).append(own ? "own|" : "")
+                .append("L").append(logCount).append('|');
+        for (Sessions.Session h : l) ids.append(h.id).append(h.background ? "b" : "c").append('|');
+        if (!ids.toString().equals(helpersShown)) { // other sub-agents or board entries: rebuild the box
             helpersShown = ids.toString();
             dropHelperCards();
             helpersBox.removeAllViews();
             helpersCards = null;
             helpersChevron = null;
-            helpersBox.setVisibility(l.isEmpty() && parent == null ? View.GONE : View.VISIBLE);
+            helpersBox.setVisibility(l.isEmpty() && logCount == 0 && parent == null ? View.GONE : View.VISIBLE);
             if (parent != null) {
                 helpersBox.addView(helperRow(MUTED, getString(R.string.helper_of, parent.label()), "", parent.id), full());
                 return;
             }
-            if (l.isEmpty()) return;
+            if (l.isEmpty() && logCount == 0) return;
             helperPictures.keySet().retainAll(idsOf(l, own));
-            // the title folds the cards away and back (issue #49); the keyboard folds them while it is up, so the
-            // message box always has its room
+            // the title folds the cards & board away and back; the keyboard folds them while it is up
             LinearLayout head = row(this);
             head.setGravity(Gravity.CENTER_VERTICAL);
-            head.addView(sectionLabel(this, getString(R.string.helpers_title)), weight1());
+            String boxTitle = logCount > 0
+                    ? getString(R.string.collab_panel_title, logCount)
+                    : getString(R.string.helpers_title);
+            head.addView(sectionLabel(this, boxTitle), weight1());
+            if (logCount > 0 && !ses.running) {
+                TextView clr = text(this, getString(R.string.collab_clear_board), 12, MUTED);
+                clr.setPaddingRelative(dp(this, 8), dp(this, 2), dp(this, 8), dp(this, 2));
+                clr.setBackgroundResource(ripple(this, false));
+                clr.setOnClickListener(v -> hub.clearCollabLog(ses));
+                head.addView(clr);
+            }
             helpersChevron = icon(this, R.drawable.ms_expand_less, MUTED, 18);
             head.addView(helpersChevron);
             head.setOnClickListener(v -> {
@@ -1635,22 +1679,34 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 foldHelpers();
             });
             helpersBox.addView(head, full());
-            // a card each from the start, side by side, three across, more scroll sideways: a sub-agent with nothing
-            // to show yet has a placeholder, and its picture comes into the same card (nothing moves when it does)
-            LinearLayout cards = row(this);
-            int cardW = (getResources().getDisplayMetrics().widthPixels - dp(this, 48)) / 3;
-            int picH = Math.round((cardW - dp(this, 8)) * 1.75f); // about a phone screen's shape
-            if (own) cards.addView(helperCard(ses.id, getString(R.string.helper_this_chat), picH, true).view,
-                    new LinearLayout.LayoutParams(cardW, LinearLayout.LayoutParams.WRAP_CONTENT));
-            for (Sessions.Session h : l)
-                cards.addView(helperCard(h.id, h.title, picH, false).view,
+
+            LinearLayout content = column(this);
+            if (!l.isEmpty() || own) {
+                LinearLayout cards = row(this);
+                int cardW = (getResources().getDisplayMetrics().widthPixels - dp(this, 48)) / 3;
+                int picH = Math.round((cardW - dp(this, 8)) * 1.75f);
+                if (own) cards.addView(helperCard(ses.id, getString(R.string.helper_this_chat), picH, true).view,
                         new LinearLayout.LayoutParams(cardW, LinearLayout.LayoutParams.WRAP_CONTENT));
-            android.widget.HorizontalScrollView across = new android.widget.HorizontalScrollView(this);
-            across.setHorizontalScrollBarEnabled(false);
-            across.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            across.addView(cards);
-            helpersBox.addView(across, full());
-            helpersCards = across;
+                for (Sessions.Session h : l) {
+                    if (h.background) {
+                        cards.addView(helperCard(h.id, h.title, picH, false).view,
+                                new LinearLayout.LayoutParams(cardW, LinearLayout.LayoutParams.WRAP_CONTENT));
+                    } else {
+                        cards.addView(compactHelperCard(h).view,
+                                new LinearLayout.LayoutParams(dp(this, 185), LinearLayout.LayoutParams.WRAP_CONTENT));
+                    }
+                }
+                android.widget.HorizontalScrollView across = new android.widget.HorizontalScrollView(this);
+                across.setHorizontalScrollBarEnabled(false);
+                across.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                across.addView(cards);
+                content.addView(across, full());
+            }
+            if (logCount > 0) {
+                content.addView(buildCollabBoardView(), full());
+            }
+            helpersBox.addView(content, full());
+            helpersCards = content;
             foldHelpers();
         }
         for (Sessions.Session h : l) { // states change all the time: in place
@@ -1670,6 +1726,98 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (backgroundPanel != null && mine != null) backgroundPanel.setVisibility(View.GONE);
         helpersBox.removeCallbacks(helperTick);
         if (resumed && !helperCards.isEmpty()) helpersBox.post(helperTick);
+    }
+
+    private HelperCard compactHelperCard(final Sessions.Session h) {
+        HelperCard c = new HelperCard(h.id);
+        c.view = column(this);
+        c.view.setBackground(rounded(this, CARD2, 10));
+        c.view.setPaddingRelative(dp(this, 10), dp(this, 8), dp(this, 10), dp(this, 8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(this, 185), LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(this, 6));
+        c.view.setLayoutParams(lp);
+
+        LinearLayout top = row(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        c.dot = dot(this, MUTED, 8);
+        top.addView(c.dot);
+        String badge = (!h.collabRole.isEmpty() ? Collab.roleEmoji(h.collabRole) + " " : "")
+                + Collab.agentLabel(h.backend);
+        TextView agTv = single(monoText(this, badge, 11, ACCENT_TEXT));
+        agTv.setPaddingRelative(dp(this, 6), 0, 0, 0);
+        top.addView(agTv, weight1());
+        c.view.addView(top, full());
+
+        c.name = single(text(this, h.title, 13, TEXT));
+        c.name.setTypeface(sans(this, 600));
+        c.name.setPaddingRelative(0, dp(this, 3), 0, 0);
+        c.view.addView(c.name, full());
+
+        String mLabel = Models.shownModel(h);
+        if (!mLabel.isEmpty()) {
+            TextView mod = single(monoText(this, mLabel, 11, MUTED));
+            c.view.addView(mod, full());
+        }
+
+        c.state = single(text(this, "", 11, MUTED));
+        c.state.setPaddingRelative(0, dp(this, 2), 0, 0);
+        c.view.addView(c.state, full());
+
+        c.view.setOnClickListener(v -> startActivity(new android.content.Intent(this, ChatActivity.class).putExtra("id", h.id)));
+        helperCards.put(h.id, c);
+        return c;
+    }
+
+    private View buildCollabBoardView() {
+        LinearLayout feed = column(this);
+        feed.setPaddingRelative(0, dp(this, 6), 0, dp(this, 2));
+        java.util.List<Collab.Entry> entries;
+        synchronized (ses.collabLog) {
+            int start = Math.max(0, ses.collabLog.size() - 8);
+            entries = new java.util.ArrayList<>(ses.collabLog.subList(start, ses.collabLog.size()));
+        }
+        for (final Collab.Entry e : entries) {
+            LinearLayout item = column(this);
+            item.setBackground(rounded(this, CARD2, 8));
+            item.setPaddingRelative(dp(this, 10), dp(this, 6), dp(this, 10), dp(this, 6));
+            LinearLayout.LayoutParams ip = full();
+            ip.topMargin = dp(this, 4);
+
+            LinearLayout hdr = row(this);
+            hdr.setGravity(Gravity.CENTER_VERTICAL);
+            String who = Collab.roleEmoji(e.fromRole) + " "
+                    + (e.fromRole.isEmpty() ? Collab.agentLabel(e.fromAgent)
+                    : Collab.roleTag(e.fromRole) + " · " + Collab.agentLabel(e.fromAgent));
+            if (e.round > 0) who += " · R" + e.round;
+            if (!e.toRole.isEmpty()) who += " → " + Collab.roleTag(e.toRole);
+            TextView whoTv = single(monoText(this, who, 11, ACCENT_TEXT));
+            hdr.addView(whoTv, weight1());
+            if (!e.fromModel.isEmpty()) {
+                TextView mtv = single(monoText(this, e.fromModel, 10, MUTED));
+                mtv.setPaddingRelative(dp(this, 6), 0, 0, 0);
+                hdr.addView(mtv);
+            }
+            item.addView(hdr, full());
+
+            TextView msg = text(this, ChatHub.clip(e.text, 140), 13, TEXT2);
+            msg.setMaxLines(2);
+            msg.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            msg.setPaddingRelative(0, dp(this, 2), 0, 0);
+            item.addView(msg, full());
+
+            final String fullTitle = who + (e.fromModel.isEmpty() ? "" : " (" + e.fromModel + ")");
+            item.setOnClickListener(v -> {
+                LinearLayout box = column(this);
+                box.addView(title(this, fullTitle, 16));
+                TextView bodyTv = text(this, e.text, 14, TEXT);
+                bodyTv.setTextIsSelectable(true);
+                bodyTv.setPaddingRelative(0, dp(this, 8), 0, dp(this, 8));
+                box.addView(bodyTv, full());
+                bottomSheet(this, box).show();
+            });
+            feed.addView(item, ip);
+        }
+        return feed;
     }
 
     private java.util.Set<String> idsOf(java.util.List<Sessions.Session> l, boolean own) {
@@ -1731,7 +1879,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** A sub-agent's picture arrived: into its card, in place of the placeholder. */
     private void helperPicture(HelperCard c, android.graphics.Bitmap b) {
-        if (b == null || helperCards.get(c.chat) != c) return;
+        if (b == null || c.picture == null || helperCards.get(c.chat) != c) return;
         helperPictures.put(c.chat, b);
         c.picture.setImageBitmap(b);
         c.empty.setVisibility(View.GONE);
@@ -1778,7 +1926,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 c.watching = null;
             }
             any |= screen || browsing || (h != null && h.running);
-            if (!screen || c.loading) continue;
+            if (!screen || c.picture == null || c.loading) continue;
             c.loading = true;
             final int width = dp(this, 110) * 2;
             new Thread(() -> {
@@ -1843,6 +1991,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     // ------------------------------------------------------ background mode, from the chat
 
     private LinearLayout bgChip;
+    private LinearLayout collabChip;
     private LinearLayout approvals;
 
     @Override
@@ -1971,6 +2120,77 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ((ImageView) bgChip.getChildAt(1)).setImageTintList(ColorStateList.valueOf(on ? ACCENT_TEXT : MUTED));
         bgChip.setBackground(rounded(this, on ? ACCENT_SOFT : CARD, 14));
         bgChip.setContentDescription(getString(R.string.background_title) + ": " + backgroundStatus());
+    }
+
+    private void paintCollabChip() {
+        if (collabChip == null) return;
+        boolean show = Prefs.collabEnabled(this) && ses != null && ses.parent.isEmpty() && !ses.sideChat;
+        collabChip.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        boolean on = ses.collab;
+        ((ImageView) collabChip.getChildAt(0)).setImageTintList(ColorStateList.valueOf(on ? ACCENT_TEXT : MUTED));
+        TextView tv = (TextView) collabChip.getChildAt(1);
+        tv.setText(on
+                ? getString(R.string.collab_chip_on, Collab.modeLabel(this, Collab.effectiveMode(this, ses)))
+                : getString(R.string.collab_chip_off));
+        tv.setTextColor(on ? ACCENT_TEXT : MUTED);
+        collabChip.setBackground(rounded(this, on ? ACCENT_SOFT : CARD, 14));
+    }
+
+    private void collabSheet() {
+        if (ses == null || !ses.parent.isEmpty()) return;
+        LinearLayout c = protect(column(this));
+        c.addView(title(this, getString(R.string.collab_title), 18));
+        TextView info = text(this, getString(R.string.collab_sheet_info), 13, MUTED);
+        info.setPaddingRelative(0, dp(this, 4), 0, dp(this, 8));
+        c.addView(info, full());
+
+        final Dialog[] d = new Dialog[1];
+        LinearLayout sw = switchRow(this, getString(R.string.collab_chat_switch),
+                getString(R.string.collab_chat_switch_info), ses.collab, on -> {
+                    hub.setCollab(ses, on, null);
+                    paintCollabChip();
+                });
+        sw.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 10));
+        c.addView(sw, full());
+
+        TextView modeLbl = title(this, getString(R.string.collab_default_mode), 14);
+        modeLbl.setPaddingRelative(0, dp(this, 4), 0, dp(this, 6));
+        c.addView(modeLbl, full());
+
+        LinearLayout seg = segmented(this, new String[][]{
+                {Collab.MODE_BRAIN_HAND, getString(R.string.collab_mode_brain_hand_short)},
+                {Collab.MODE_ROUNDTABLE, getString(R.string.collab_mode_roundtable_short)},
+                {Collab.MODE_AUTO, getString(R.string.collab_mode_auto_short)}
+        }, Collab.effectiveMode(this, ses), false, m -> {
+            hub.setCollab(ses, true, m);
+            d[0].dismiss();
+            collabSheet();
+        });
+        c.addView(seg, full());
+
+        Collab.Config cfg = Collab.loadConfig(this);
+        Collab.RoleSpec b = cfg.roles.get(Collab.ROLE_BRAIN);
+        Collab.RoleSpec h = cfg.roles.get(Collab.ROLE_HAND);
+        Collab.RoleSpec r = cfg.roles.get(Collab.ROLE_REVIEWER);
+        String summary = "🧠 " + (b == null ? "-" : Collab.agentLabel(b.agent))
+                + "  ·  🛠️ " + (h == null ? "-" : Collab.agentLabel(h.agent))
+                + "  ·  🔍 " + (r == null ? "-" : Collab.agentLabel(r.agent));
+        TextView rolesTv = text(this, summary, 13, MUTED);
+        rolesTv.setPaddingRelative(0, dp(this, 10), 0, dp(this, 4));
+        c.addView(rolesTv, full());
+
+        Button cfgBtn = button(this, getString(R.string.collab_configure_btn), false);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 46));
+        bp.topMargin = dp(this, 12);
+        cfgBtn.setOnClickListener(v -> {
+            d[0].dismiss();
+            startActivity(new Intent(this, CollabActivity.class));
+        });
+        c.addView(cfgBtn, bp);
+
+        d[0] = bottomSheet(this, c);
+        d[0].show();
     }
 
     /** Background mode from the chat: its state, this chat's switch, and Connect / Set up / Pair again. */
@@ -3259,6 +3479,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             paintApprovals(this, approvals, ses.approvals);
         }
         paintBackgroundChip();
+        paintCollabChip();
         checkBackground(false);
         renderHelpers();
         options.setImageTintList(ColorStateList.valueOf(ses.awake || ses.schedule != null || !ses.allowed.isEmpty() ? ACCENT : MUTED));

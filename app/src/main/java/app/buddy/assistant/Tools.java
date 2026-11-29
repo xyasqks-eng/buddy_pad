@@ -281,6 +281,19 @@ final class Tools {
                         + "field. Buddy shows the user an approval card with the text first, unless you called confirm "
                         + "with it just before.",
                 props().put("text", strProp("The reply, exactly as it should be sent")), "text"));
+        boolean collabActive = Collab.activeFor(svc, ToolSwitch.caller(svc));
+        JSONObject delegateProps = props()
+                .put("name", strProp("A few words the user sees, e.g. \"Amazon\""))
+                .put("task", strProp("Everything the sub-agent needs: what to find, where, and "
+                        + "what to report back"))
+                .put("phone", boolProp("Default true. False for a part that needs no app "
+                        + "(the web, files, thinking): that sub-agent takes no phone screen"));
+        if (collabActive) {
+            delegateProps.put("role", strProp("Optional collaboration role: \"brain\", \"hand\", or \"reviewer\""))
+                    .put("agent", strProp("Optional target agent id: \"agy\", \"codex\", \"claude\", etc."))
+                    .put("model", strProp("Optional model id override for this teammate"))
+                    .put("effort", strProp("Optional reasoning effort override"));
+        }
         t.put(tool("delegate",
                 "Hand parts of a task to sub-agents that work at the same time, and get their reports back: for "
                         + "work that splits into independent parts in different apps or sites (compare a price in three "
@@ -298,12 +311,7 @@ final class Tools {
                 props().put("tasks", new JSONObject().put("type", "array").put("minItems", 1)
                         .put("description", "One per sub-agent")
                         .put("items", new JSONObject().put("type", "object")
-                                .put("properties", props()
-                                        .put("name", strProp("A few words the user sees, e.g. \"Amazon\""))
-                                        .put("task", strProp("Everything the sub-agent needs: what to find, where, and "
-                                                + "what to report back"))
-                                        .put("phone", boolProp("Default true. False for a part that needs no app "
-                                                + "(the web, files, thinking): that sub-agent takes no phone screen")))
+                                .put("properties", delegateProps)
                                 .put("required", new JSONArray().put("task"))))
                         .put("wait", boolProp("Default true: wait here for the reports. False: return at once, so you "
                                 + "can work on your own part at the same time; call subagents afterwards.")), "tasks"));
@@ -311,6 +319,34 @@ final class Tools {
                 "Your sub-agents from delegate: waits for the ones still working (up to 8 minutes) and returns every "
                         + "report. With stop, ends the ones still working first.",
                 props().put("stop", boolProp("End the sub-agents that still work"))));
+        if (collabActive) {
+            t.put(tool("team_ask",
+                    "Multi-model collaboration: send a task or follow-up message to a teammate role (brain, hand, "
+                            + "reviewer) or specific agent (agy, codex, claude, etc.) and get its reply. When "
+                            + "continue_session is true (default), reuses that teammate's existing conversation so you "
+                            + "can iterate and review back-and-forth without losing context.",
+                    props().put("task", strProp("Clear task, review request, or follow-up for the teammate"))
+                            .put("role", strProp("Configured team role: \"brain\", \"hand\", or \"reviewer\""))
+                            .put("agent", strProp("Optional agent override, e.g. \"codex\" or \"agy\""))
+                            .put("model", strProp("Optional model override"))
+                            .put("effort", strProp("Optional reasoning effort override"))
+                            .put("name", strProp("Short label shown on the collaboration card"))
+                            .put("continue_session", boolProp("Default true: keep teammate's conversation memory across calls"))
+                            .put("share_board", boolProp("Default true: include recent shared team board messages"))
+                            .put("phone", boolProp("Default false. True only if the teammate needs a phone screen")),
+                    "task"));
+            t.put(tool("team_discuss",
+                    "Multi-model collaboration: run a structured multi-round discussion where multiple models "
+                            + "(e.g. Antigravity and Codex) analyze a topic and directly critique/verify each other's "
+                            + "reasoning on the shared board, then return the full transcript for you to synthesize.",
+                    props().put("topic", strProp("The question, problem, or design decision to discuss"))
+                            .put("context", strProp("Optional background facts, code snippets, or constraints"))
+                            .put("participants", new JSONObject().put("type", "array")
+                                    .put("description", "Optional list of roles or agents, e.g. [\"brain\", \"hand\"] or [\"agy\", \"codex\"]")
+                                    .put("items", strProp("Role or agent id")))
+                            .put("rounds", intProp("Number of discussion rounds (1..5, capped by Settings)")),
+                    "topic"));
+        }
         t.put(tool("schedule_message",
                 "Schedule a message to yourself in this chat, sent once at a later time: to check something again, "
                         + "remind the user, or go on with a task later (\"check the price again tomorrow at 9\"). At its time "
@@ -527,6 +563,8 @@ final class Tools {
         // starting helpers or waiting for them isn't using the phone: no "Using your phone", no wait for a pause to end
         if ("delegate".equals(name)) return text(Helpers.delegate(svc, McpServer.CALLER_CHAT.get(), a));
         if ("subagents".equals(name)) return text(Helpers.status(svc, McpServer.CALLER_CHAT.get(), a));
+        if ("team_ask".equals(name)) return text(Helpers.teamAsk(svc, McpServer.CALLER_CHAT.get(), a));
+        if ("team_discuss".equals(name)) return text(Helpers.teamDiscuss(svc, McpServer.CALLER_CHAT.get(), a));
         if (name.startsWith("browser_")) { // the background browser: it doesn't need the phone's screen
             svc.onToolActivity(name, false);
             return browser.call(name, a);
@@ -928,7 +966,7 @@ final class Tools {
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
-            "delegate", "subagents", "phone_shell", "run_on_computer", "install_apk", "update_buddy", "wait_for_install", "schedule_message",
+            "delegate", "subagents", "team_ask", "team_discuss", "phone_shell", "run_on_computer", "install_apk", "update_buddy", "wait_for_install", "schedule_message",
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
             "set_timer", "take_photo", "clipboard_write", "save_to_downloads"));

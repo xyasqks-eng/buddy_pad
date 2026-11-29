@@ -136,6 +136,16 @@ final class Sessions {
         String parent = "";
         /** A helper's place among its parent's (0, 1, 2), in the order they were started. */
         int slot;
+        /** Multi-model collaboration opt-in for this chat (defaults to false). */
+        boolean collab;
+        /** Per-chat collaboration mode override ("" = use Settings default). */
+        String collabMode = "";
+        /** For helper sessions: assigned role ("brain", "hand", "reviewer", or ""). */
+        String collabRole = "";
+        /** True when a helper operates directly in its parent's project folder (must never rm -rf on delete). */
+        boolean collabSharedFolder;
+        /** Shared multi-model discussion board entries persisted per parent chat. */
+        final List<Collab.Entry> collabLog = new ArrayList<>();
         /** The chat's scheduled task (see Schedules), or null. */
         Schedules.Plan schedule;
         /** Messages the agent scheduled for itself in this chat (schedule_message), soonest first. Main thread. */
@@ -301,6 +311,8 @@ final class Sessions {
     Session create(String backend, boolean select, boolean dev) {
         Session s = new Session(UUID.randomUUID().toString().replace("-", "").substring(0, 12), backend);
         s.dev = dev;
+        s.effort = Prefs.agentDefaultEffort(app, backend);
+        s.collab = false;
         s.background = Prefs.backgroundPaired(app) && Prefs.backgroundDefault(app);
         all.add(0, s);
         if (select || current == null || !all.contains(current)) current = s;
@@ -540,6 +552,17 @@ final class Sessions {
                 .put("handover_model", s.handoverModel).put("handover_effort", s.handoverEffort)
                 .put("pinned", s.pinned).put("archived", s.archived).put("updated", s.updated).put("cut", s.cut).put("parent", s.parent).put("slot", s.slot).put("messages", msgs);
         if (!s.groupId.isEmpty()) o.put("chat_group", s.groupId);
+        if (s.collab) o.put("collab", true);
+        if (!s.collabMode.isEmpty()) o.put("collab_mode", s.collabMode);
+        if (!s.collabRole.isEmpty()) o.put("collab_role", s.collabRole);
+        if (s.collabSharedFolder) o.put("collab_shared_folder", true);
+        synchronized (s.collabLog) {
+            if (!s.collabLog.isEmpty()) {
+                JSONArray cl = new JSONArray();
+                for (Collab.Entry e : s.collabLog) cl.put(e.toJson());
+                o.put("collab_log", cl);
+            }
+        }
         synchronized (s.apps) {
             if (!s.apps.isEmpty()) o.put("apps", new JSONArray(s.apps));
         }
@@ -602,6 +625,15 @@ final class Sessions {
         s.archived = o.optBoolean("archived");
         s.parent = o.optString("parent");
         s.slot = o.optInt("slot");
+        s.collab = o.optBoolean("collab");
+        s.collabMode = o.optString("collab_mode", "");
+        s.collabRole = o.optString("collab_role", "");
+        s.collabSharedFolder = o.optBoolean("collab_shared_folder");
+        JSONArray cl = o.optJSONArray("collab_log");
+        if (cl != null) for (int j = 0; j < cl.length(); j++) {
+            Collab.Entry ce = Collab.Entry.fromJson(cl.optJSONObject(j));
+            if (ce != null) s.collabLog.add(ce);
+        }
         s.schedule = Schedules.Plan.of(o.optJSONObject("schedule"));
         JSONArray ok = s.schedule == null ? null : o.optJSONArray("allowed"); // kept for its scheduled runs
         if (ok != null) for (int j = 0; j < ok.length(); j++) s.allowed.add(ok.getString(j));

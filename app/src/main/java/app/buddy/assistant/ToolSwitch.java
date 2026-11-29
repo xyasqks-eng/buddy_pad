@@ -36,7 +36,7 @@ final class ToolSwitch {
             {"browser", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll",
                     "browser_back", "browser_screenshot", "browser_tabs"},
             {"schedule", "schedule_message", "list_scheduled", "cancel_scheduled", "add_notification_rule"},
-            {"advanced", "delegate", "subagents", "phone_shell", "run_on_computer"},
+            {"advanced", "delegate", "subagents", "team_ask", "team_discuss", "phone_shell", "run_on_computer"},
     };
 
     private ToolSwitch() {
@@ -50,6 +50,10 @@ final class ToolSwitch {
     /** In this chat: its own choice (Chat options → Tools), else Settings; null (no chat) is Settings. */
     static boolean on(Context c, String tool, Sessions.Session chat) {
         if (LOCKED.contains(tool)) return true;
+        if ("team_ask".equals(tool) || "team_discuss".equals(tool)) {
+            if (!Collab.activeFor(c, chat)) return false;
+            if ("team_discuss".equals(tool) && !Prefs.collabDiscuss(c)) return false;
+        }
         // a sub-agent goes by its chat's choices as they are now (changed while it works too)
         if (chat != null && !chat.parent.isEmpty()) {
             Sessions.Session p = ChatHub.get(c).sessions.find(chat.parent);

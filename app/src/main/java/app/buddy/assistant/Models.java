@@ -194,6 +194,10 @@ final class Models {
         return Providers.ref(p, m.isEmpty() ? p.defaultModel() : m);
     }
 
+    static String agentDefaultEffort(String backend) {
+        return Prefs.agentDefaultEffort(BuddyApp.context(), backend);
+    }
+
     /**
      * Pi with no provider of its own is there for the services alone and has no default to fall back on: its chats on
      * Default use the first service it can, rather than start with no model at all. "" for Pi with a provider, and
@@ -280,11 +284,18 @@ final class Models {
      */
     static String[][] efforts(Sessions.Session s) {
         String ref = effective(s);
+        String fallback = !s.actualModel.isEmpty() ? s.actualModel : defaultId(s.backend);
+        return effortsFor(s.backend, !ref.isEmpty() ? ref : fallback);
+    }
+
+    /** Effort levels for a given backend and model ("" is the agent's default), or null if unsupported. */
+    static String[][] effortsFor(String backend, String modelRef) {
+        String ref = (modelRef == null || modelRef.isEmpty()) ? agentDefault(backend) : modelRef;
         Providers.P p = Providers.of(ref);
         java.util.List<String> levels;
         if (p != null) {
             // a service's model: what the agent accepts at all, less what the service says the model lacks
-            levels = agentEfforts(s.backend);
+            levels = agentEfforts(backend);
             org.json.JSONObject m = p.modelInfo(Providers.model(ref));
             org.json.JSONArray e = m == null ? null : m.optJSONArray("efforts");
             if (e != null && e.length() > 0) {
@@ -293,16 +304,21 @@ final class Models {
                 levels.retainAll(has);
             }
         } else {
-            // the agent's own: the chat's model, or the one its default is (as far as it has said)
-            String id = !ref.isEmpty() ? ref : !s.actualModel.isEmpty() ? s.actualModel : defaultId(s.backend);
-            String[] row = row(s.backend, id);
-            levels = row != null ? split(row[2]) : agentEfforts(s.backend);
+            String id = !ref.isEmpty() ? ref : defaultId(backend);
+            String[] row = row(backend, id);
+            levels = row != null ? split(row[2]) : agentEfforts(backend);
         }
         if (levels.isEmpty()) return null;
         String[][] out = new String[levels.size() + 1][];
         out[0] = new String[]{"", BuddyApp.str(R.string.models_effort_auto)};
         for (int i = 0; i < levels.size(); i++) out[i + 1] = new String[]{levels.get(i), effortLabel(levels.get(i))};
         return out;
+    }
+
+    /** Localized label for an effort code ("" -> Auto). */
+    static String effortDisplay(String code) {
+        if (code == null || code.isEmpty()) return BuddyApp.str(R.string.models_effort_auto);
+        return effortLabel(code);
     }
 
     /** The agent's default model, where known: Claude Code says which; the others list theirs first. */

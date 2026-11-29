@@ -209,6 +209,14 @@ final class ModelEffortCard extends FrameLayout {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
         slp.topMargin = dp(12);
         root.addView(slider, slp);
+
+        if (showExtras && ses.parent.isEmpty() && !ses.sideChat) {
+            View row = makeDefaultRow();
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(8);
+            root.addView(row, rlp);
+        }
     }
 
     private void buildModelList(LinearLayout root) {
@@ -440,6 +448,59 @@ final class ModelEffortCard extends FrameLayout {
         other.addView(use, up);
         list.addView(other, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (ses.parent.isEmpty() && !ses.sideChat) {
+            View sep = new View(ctx);
+            sep.setBackgroundColor(dark ? 0x1FFFFFFF : Ui.OUTLINE);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+            sp.setMargins(dp(12), dp(8), dp(12), dp(4));
+            list.addView(sep, sp);
+            list.addView(makeDefaultRow(), new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private boolean isCurrentDefault() {
+        if (!ses.backend.equals(Prefs.backend(ctx))) return false;
+        String curModel = ses.model.isEmpty() ? Prefs.agentDefault(ctx, ses.backend) : ses.model;
+        if (!curModel.equals(Prefs.agentDefault(ctx, ses.backend))) return false;
+        return ses.effort.equals(Prefs.agentDefaultEffort(ctx, ses.backend));
+    }
+
+    private View makeDefaultRow() {
+        boolean isDef = isCurrentDefault();
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(12), dp(8), dp(12), dp(6));
+        if (!isDef) row.setBackgroundResource(Ui.ripple(ctx, false));
+
+        ImageView ic = Ui.icon(ctx, isDef ? R.drawable.ms_check : R.drawable.ms_star,
+                isDef ? textMuted() : (dark ? 0xFFE58A65 : Ui.ACCENT_TEXT), 16);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(16), dp(16));
+        ip.setMarginEnd(dp(8));
+        row.addView(ic, ip);
+
+        TextView tv = new TextView(ctx);
+        tv.setText(ctx.getString(isDef ? R.string.picker_is_default : R.string.picker_set_default));
+        tv.setTextColor(isDef ? textMuted() : (dark ? 0xFFE58A65 : Ui.ACCENT_TEXT));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Ui.sans(ctx, isDef ? 400 : 600));
+        row.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        if (!isDef) {
+            row.setOnClickListener(v -> {
+                Prefs.setBackend(ctx, ses.backend);
+                String saveModel = ses.model.isEmpty() ? Prefs.agentDefault(ctx, ses.backend) : ses.model;
+                Prefs.setAgentDefault(ctx, ses.backend, saveModel);
+                Prefs.setAgentDefaultEffort(ctx, ses.backend, ses.effort);
+                hub.changed();
+                Toast.makeText(ctx, ctx.getString(R.string.picker_default_saved,
+                        Account.nameOf(ses.backend), Models.shownModel(ses)), Toast.LENGTH_SHORT).show();
+                render();
+            });
+        }
+        return row;
     }
 
     private TextView groupLabel(String label) {

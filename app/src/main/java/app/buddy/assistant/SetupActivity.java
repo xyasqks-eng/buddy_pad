@@ -514,7 +514,10 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         tt.setPaddingRelative(dp(this, 12), 0, dp(this, 8), 0);
         tt.addView(title(this, Account.nameOf(backend), 17));
         String d = Models.agentDefault(backend);
-        tt.addView(single(text(this, d.isEmpty() ? getString(R.string.agents_model_default) : Models.label(backend, d), 14, TEXT2)));
+        String de = Models.agentDefaultEffort(backend);
+        String defLine = d.isEmpty() ? getString(R.string.agents_model_default) : Models.label(backend, d);
+        if (!de.isEmpty()) defLine += " · " + Models.effortDisplay(de);
+        tt.addView(single(text(this, defLine, 14, TEXT2)));
         boolean ready = SetupState.signedIn(this, backend);
         String on = ready ? runsOn(backend, d) : getString(R.string.agents_not_set_up);
         if (!on.isEmpty()) tt.addView(single(text(this, on, 13, ready ? MUTED : ERR)));
@@ -527,6 +530,16 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         nc.addView(line, lp);
         nc.addView(protect(smallJobsRow()), full()); // what checks the agents' taps: the user's own choice
         addCard(nc);
+
+        // ---- multi-model collaboration
+        list.addView(sectionLabel(this, getString(R.string.collab_title)));
+        LinearLayout cc = card();
+        String collabVal = Prefs.collabEnabled(this)
+                ? getString(R.string.collab_status_on, Collab.modeLabel(this, Prefs.collabMode(this)))
+                : getString(R.string.collab_status_off);
+        cc.addView(valueRow(getString(R.string.collab_settings_row), collabVal,
+                v -> startActivity(new Intent(this, CollabActivity.class))), full());
+        addCard(cc);
 
         // ---- connected
         list.addView(sectionLabel(this, getString(R.string.agents_connected)));

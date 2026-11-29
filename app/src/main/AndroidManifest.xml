@@ -130,6 +130,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".CollabActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".OnPhoneActivity"
             android:exported="false" />
 

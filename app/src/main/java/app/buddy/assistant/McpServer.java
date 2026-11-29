@@ -483,7 +483,7 @@ final class McpServer {
                 case "initialize": {
                     // a lite chat's tools change when its agent loads more (see Lite): its client is told so
                     JSONObject tools = new JSONObject();
-                    if (Lite.caller(BuddyApp.context()) != null) tools.put("listChanged", true);
+                    tools.put("listChanged", true);
                     JSONObject result = new JSONObject()
                             .put("protocolVersion", params.optString("protocolVersion", DEFAULT_PROTOCOL))
                             .put("capabilities", new JSONObject().put("tools", tools))

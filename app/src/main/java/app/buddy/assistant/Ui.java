@@ -741,7 +741,10 @@ final class Ui {
             t.setPaddingRelative(dp(a, 12), 0, dp(a, 8), 0);
             t.addView(title(a, Account.nameOf(agent), 15));
             String now = Models.agentDefault(agent);
-            t.addView(single(monoText(a, now.isEmpty() ? a.getString(R.string.api_keys_own_default) : Models.label(agent, now), 12, MUTED)));
+            String eff = Models.agentDefaultEffort(agent);
+            String modelStr = now.isEmpty() ? a.getString(R.string.api_keys_own_default) : Models.label(agent, now);
+            if (!eff.isEmpty()) modelStr += " · " + Models.effortDisplay(eff);
+            t.addView(single(monoText(a, modelStr, 12, MUTED)));
             r.addView(t, weight1());
             r.addView(icon(a, R.drawable.ms_chevron_right, MUTED, 22));
             r.setOnClickListener(v -> {
@@ -758,9 +761,48 @@ final class Ui {
     static void pickDefault(Activity a, String agent, Runnable after) {
         modelSheet(a, agent, Models.agentDefault(agent), Models.defaultHint(agent), pick -> {
             Prefs.setAgentDefault(a, agent, pick);
-            ChatHub.get(a).changed();
+            String[][] effs = Models.effortsFor(agent, pick);
+            if (effs != null && effs.length > 1) {
+                pickDefaultEffort(a, agent, effs, () -> {
+                    ChatHub.get(a).changed();
+                    if (after != null) after.run();
+                });
+            } else {
+                Prefs.setAgentDefaultEffort(a, agent, "");
+                ChatHub.get(a).changed();
+                if (after != null) after.run();
+            }
+        });
+    }
+
+    static void pickDefaultEffort(Activity a, String agent, String[][] effs, Runnable after) {
+        LinearLayout c = column(a);
+        TextView h = title(a, a.getString(R.string.picker_default_effort_title, Account.nameOf(agent)), 18);
+        h.setPaddingRelative(0, 0, 0, dp(a, 8));
+        c.addView(h);
+        String cur = Prefs.agentDefaultEffort(a, agent);
+        final Dialog[] d = new Dialog[1];
+        for (final String[] e : effs) {
+            boolean on = e[0].equals(cur);
+            LinearLayout r = row(a);
+            r.setPaddingRelative(dp(a, 4), dp(a, 10), dp(a, 4), dp(a, 10));
+            r.setBackgroundResource(ripple(a, false));
+            r.addView(radio(a, on));
+            TextView tv = title(a, e[1], 15);
+            tv.setPaddingRelative(dp(a, 14), 0, 0, 0);
+            r.addView(tv, weight1());
+            r.setOnClickListener(v -> {
+                Prefs.setAgentDefaultEffort(a, agent, e[0]);
+                d[0].dismiss();
+                if (after != null) after.run();
+            });
+            c.addView(r, full());
+        }
+        d[0] = bottomSheet(a, c);
+        d[0].setOnCancelListener(x -> {
             if (after != null) after.run();
         });
+        d[0].show();
     }
 
     /**

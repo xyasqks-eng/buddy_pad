@@ -822,6 +822,72 @@ final class Prefs {
         sp(c).edit().putString("agent_default_" + agent, ref).apply();
     }
 
+    /** Default reasoning effort for new chats with this agent ("" = agent's own default). */
+    static String agentDefaultEffort(Context c, String agent) {
+        return sp(c).getString("agent_default_effort_" + agent, "");
+    }
+
+    static void setAgentDefaultEffort(Context c, String agent, String effort) {
+        sp(c).edit().putString("agent_default_effort_" + agent, effort == null ? "" : effort).apply();
+    }
+
+    /** Master switch for multi-model collaboration workbench (per-chat toggle still defaults OFF). */
+    static boolean collabEnabled(Context c) {
+        return sp(c).getBoolean("collab_enabled", true);
+    }
+
+    static void setCollabEnabled(Context c, boolean on) {
+        sp(c).edit().putBoolean("collab_enabled", on).apply();
+    }
+
+    /** Default collaboration workflow mode: "brain_hand", "roundtable", or "auto". */
+    static String collabMode(Context c) {
+        String m = sp(c).getString("collab_mode", "brain_hand");
+        if (!"brain_hand".equals(m) && !"roundtable".equals(m) && !"auto".equals(m)) return "brain_hand";
+        return m;
+    }
+
+    static void setCollabMode(Context c, String mode) {
+        sp(c).edit().putString("collab_mode", mode == null ? "brain_hand" : mode).apply();
+    }
+
+    /** Allow multi-turn inter-model discussion via team_discuss. */
+    static boolean collabDiscuss(Context c) {
+        return sp(c).getBoolean("collab_discuss", true);
+    }
+
+    static void setCollabDiscuss(Context c, boolean on) {
+        sp(c).edit().putBoolean("collab_discuss", on).apply();
+    }
+
+    /** Maximum rounds for inter-model discussion (clamped 1..5). */
+    static int collabMaxRounds(Context c) {
+        int r = sp(c).getInt("collab_max_rounds", 2);
+        return Math.max(1, Math.min(5, r));
+    }
+
+    static void setCollabMaxRounds(Context c, int rounds) {
+        sp(c).edit().putInt("collab_max_rounds", Math.max(1, Math.min(5, rounds))).apply();
+    }
+
+    /** Whether the Hand role may edit files directly inside the parent chat's project folder (when Linux tools are ON). */
+    static boolean collabWriteProject(Context c) {
+        return sp(c).getBoolean("collab_write_project", false);
+    }
+
+    static void setCollabWriteProject(Context c, boolean on) {
+        sp(c).edit().putBoolean("collab_write_project", on).apply();
+    }
+
+    /** Serialized multi-model collaboration config JSON (allowed agents + role specs). */
+    static String collabConfigJson(Context c) {
+        return sp(c).getString("collab_config", "");
+    }
+
+    static void setCollabConfigJson(Context c, String json) {
+        sp(c).edit().putString("collab_config", json == null ? "" : json).apply();
+    }
+
     /** Earlier builds' model list for an agent's API key: only cleared now (see Providers.migrate). */
     static void setKeyModels(Context c, String agent, String json) {
         sp(c).edit().putString("key_models_" + agent, json).apply();
