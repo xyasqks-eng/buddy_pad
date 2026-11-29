@@ -116,8 +116,8 @@ final class Bubble implements ChatHub.Listener {
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
-    private TextView quotaBadge, answerToggleBtn, padChatBtn;
-    private ImageButton alphaBtn, shotBtn, padNewChatBtn;
+    private TextView quotaBadge, answerToggleBtn;
+    private ImageButton alphaBtn, shotBtn;
     private int bubbleFilterMode; // 0: all, 1: running, 2: pinned
     private String bubbleFilterQuery = "";
     private String quotaAgent = "";
@@ -456,10 +456,16 @@ final class Bubble implements ChatHub.Listener {
         panel.addView(recentBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // how this chat asks before the agent's actions, as on the chat screen; changed there (the user's own choice,
-        // made on a sheet), so a tap opens the chat with that sheet
+        // how this chat asks before the agent's actions, as on the chat screen; long-press only in the bubble so a
+        // casual tap over the panel never jumps out of the current app
         approvals = Ui.approvalsLine(svc);
-        approvals.setOnClickListener(v -> openChatSheet("approvals"));
+        approvals.setOnClickListener(null);
+        approvals.setClickable(false);
+        approvals.setLongClickable(true);
+        approvals.setOnLongClickListener(v -> {
+            openChatSheet("approvals");
+            return true;
+        });
         LinearLayout.LayoutParams apl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         apl.leftMargin = apl.rightMargin = -dp(12);
@@ -641,43 +647,22 @@ final class Bubble implements ChatHub.Listener {
         box.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
         box.setBackground(rounded(Ui.CARD, 18, Ui.OUTLINE, 1));
 
-        // Pad top meta bar: current chat switcher + quick new chat + quota + answer toggle + close
+        // Codex / Claude Code style minimal top meta line: quota + answer toggle + close
         padBar = new LinearLayout(svc);
         padBar.setGravity(Gravity.CENTER_VERTICAL);
-        padBar.setPaddingRelative(dp(4), 0, 0, dp(3));
-
-        padChatBtn = Ui.single(Ui.text(svc, "Buddy", 12, Ui.TEXT));
-        padChatBtn.setTypeface(Ui.sans(svc, 600));
-        padChatBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
-        padChatBtn.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
-        padChatBtn.setCompoundDrawablePadding(dp(2));
-        padChatBtn.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
-        padChatBtn.setOnClickListener(v -> openBubbleSessionSwitcher());
-        LinearLayout.LayoutParams pcbp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        pcbp.setMarginEnd(dp(4));
-        padBar.addView(padChatBtn, pcbp);
-
-        padNewChatBtn = Ui.iconButton(svc, R.drawable.ms_add, svc.getString(R.string.bubble_new_chat), Ui.MUTED);
-        padNewChatBtn.setFocusable(false);
-        padNewChatBtn.setFocusableInTouchMode(false);
-        padNewChatBtn.setOnClickListener(v -> quickNewBubbleChat());
-        padNewChatBtn.setOnLongClickListener(v -> {
-            if (!answerVisible && padMode()) setAnswerVisible(true);
-            showNewChat();
-            return true;
-        });
-        LinearLayout.LayoutParams pnp = new LinearLayout.LayoutParams(dp(26), dp(26));
-        pnp.setMarginEnd(dp(4));
-        padBar.addView(padNewChatBtn, pnp);
+        padBar.setPaddingRelative(dp(4), 0, 0, dp(2));
 
         quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.TEXT));
         quotaBadge.setBackground(rounded(0x22FFFFFF, 8, 0, 0));
         quotaBadge.setPaddingRelative(dp(7), dp(2), dp(7), dp(2));
         quotaBadge.setOnClickListener(v -> showQuotaPanel());
-        LinearLayout.LayoutParams qbp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        qbp.setMarginEnd(dp(4));
-        padBar.addView(quotaBadge, qbp);
+        FrameLayout quotaWrap = new FrameLayout(svc);
+        quotaWrap.addView(quotaBadge, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams qwp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        qwp.setMarginEnd(dp(4));
+        padBar.addView(quotaWrap, qwp);
 
         answerToggleBtn = Ui.single(Ui.text(svc, "对话 ▾", 11, Ui.MUTED));
         answerToggleBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
@@ -1081,10 +1066,26 @@ final class Bubble implements ChatHub.Listener {
         root.postDelayed(lateFit, 350);
     }
 
-    private int padWindowWidth(Rect usable) {
+    private int padPanelWidth(Rect usable) {
         int pct = Prefs.padWidthPct(svc);
-        int maxW = Math.max(dp(300), usable.width() - dp(36));
-        return Math.min(maxW, Math.max(dp(300), usable.width() * pct / 100));
+        int maxW = Math.max(dp(280), usable.width() - dp(36));
+        return Math.min(maxW, Math.max(dp(280), usable.width() * pct / 100));
+    }
+
+    private int padComposerWidth(Rect usable) {
+        int pct = Prefs.padComposerWidthPct(svc);
+        int maxW = Math.max(dp(260), usable.width() - dp(36));
+        return Math.min(maxW, Math.max(dp(260), usable.width() * pct / 100));
+    }
+
+    private int padWindowWidth(Rect usable) {
+        int compW = padComposerWidth(usable);
+        boolean panelShown = answerVisible || showingList || pendingConfirm != null;
+        if (panel != null && panel.getParent() != null && panel.getVisibility() == View.GONE
+                && !showingList && pendingConfirm == null) {
+            panelShown = false;
+        }
+        return panelShown ? Math.max(padPanelWidth(usable), compW) : compW;
     }
 
     private int padCardHeight(Rect usable) {
@@ -1175,13 +1176,19 @@ final class Bubble implements ChatHub.Listener {
         headButtons = null;
         if (pad) {
             removeAnswerWindow();
+            Rect u = usable();
+            int panelW = padPanelWidth(u);
+            int compW = padComposerWidth(u);
             // Gemini-style single vertical stack anchored at bottom-right:
             // Always measures the bottom composer FIRST and strictly clamps the upper card height to the
             // remaining room so the composer can NEVER be pushed off-screen (with or without keyboard / pickers).
             LinearLayout stack = new LinearLayout(svc) {
                 @Override
                 protected void onMeasure(int w, int h) {
-                    int maxH = Math.max(dp(120), usable().height() - dp(32));
+                    Rect uNow = usable();
+                    int pW = padPanelWidth(uNow);
+                    int cW = padComposerWidth(uNow);
+                    int maxH = Math.max(dp(120), uNow.height() - dp(32));
                     int availH = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED
                             ? maxH : Math.min(MeasureSpec.getSize(h), maxH);
                     int bottomH = 0;
@@ -1189,14 +1196,16 @@ final class Bubble implements ChatHub.Listener {
                         View c = getChildAt(i);
                         if (c == panel || c.getVisibility() == GONE) continue;
                         LinearLayout.LayoutParams cp = (LinearLayout.LayoutParams) c.getLayoutParams();
+                        cp.width = cW;
                         c.measure(
-                                getChildMeasureSpec(w, getPaddingLeft() + getPaddingRight() + cp.leftMargin + cp.rightMargin, cp.width),
+                                MeasureSpec.makeMeasureSpec(cW, MeasureSpec.EXACTLY),
                                 MeasureSpec.makeMeasureSpec(availH, MeasureSpec.AT_MOST));
                         bottomH += c.getMeasuredHeight() + cp.topMargin + cp.bottomMargin;
                     }
                     if (panel.getVisibility() != GONE) {
                         LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) panel.getLayoutParams();
-                        int wantH = padCardHeight(usable());
+                        pp.width = pW;
+                        int wantH = padCardHeight(uNow);
                         int room = availH - bottomH - dp(8);
                         int clamped = room < dp(96) ? 0 : Math.min(wantH, room);
                         pp.height = clamped;
@@ -1208,25 +1217,33 @@ final class Bubble implements ChatHub.Listener {
             stack.setOrientation(LinearLayout.VERTICAL);
             stack.setGravity(Gravity.END);
 
-            int cardH = padCardHeight(usable());
+            int cardH = padCardHeight(u);
             // Translucent dark glass cards with crisp hairline border (no full-screen blur)
             panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
             composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
             composer.setMinimumHeight(dp(92));
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, cardH);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(panelW, cardH);
+            cardLp.gravity = Gravity.END;
             cardLp.bottomMargin = dp(8);
             stack.addView(panel, cardLp);
 
             padPopupSlot = new FrameLayout(svc);
             padPopupSlot.setVisibility(View.GONE);
             LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    compW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            pslp.gravity = Gravity.END;
             pslp.bottomMargin = dp(8);
             stack.addView(padPopupSlot, pslp);
 
-            stack.addView(composer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            stack.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            stack.addView(liveBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams compLp = new LinearLayout.LayoutParams(compW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            compLp.gravity = Gravity.END;
+            stack.addView(composer, compLp);
+            LinearLayout.LayoutParams voiceLp = new LinearLayout.LayoutParams(compW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            voiceLp.gravity = Gravity.END;
+            stack.addView(voiceBar, voiceLp);
+            LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(compW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            liveLp.gravity = Gravity.END;
+            stack.addView(liveBar, liveLp);
             root.addView(stack, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
             panel.setAlpha(answerTranslucent ? 0.86f : 1f);
@@ -2882,24 +2899,6 @@ final class Bubble implements ChatHub.Listener {
 
     // ------------------------------------------------------------ sessions
 
-    private void openBubbleSessionSwitcher() {
-        if (padMode() && !answerVisible) setAnswerVisible(true);
-        if (!showingList || picking || pickingModel || pickingQuota) {
-            dismissModelPopup();
-            showingList = true;
-            picking = false;
-            pickingModel = false;
-            pickingQuota = false;
-            hideKeyboard();
-            renderSessionList();
-            showListMode();
-            updateViewing();
-            updateHeader();
-        } else {
-            closePicker();
-        }
-    }
-
     private void quickNewBubbleChat() {
         dismissModelPopup();
         String def = Prefs.backend(svc);
@@ -3344,10 +3343,6 @@ final class Bubble implements ChatHub.Listener {
                 : pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
-        if (padChatBtn != null && ses != null) {
-            padChatBtn.setText((ses.running ? "● " : "") + ses.label());
-            padChatBtn.setTextColor(ses.running ? Ui.ACCENT_TEXT : Ui.TEXT);
-        }
         renderRecentStrip();
         subtitle.setText(modelPopupCard != null && modelPopupCard.isShowingEffort()
                 ? svc.getString(R.string.picker_select_effort) : Models.chip(ses));

@@ -276,23 +276,29 @@ final class TokenStats {
         }
 
         // 2. Codex rollout logs + live rate limits
-        long latestRateTs = -1;
+        long latest5hTs = -1, latestWeekTs = -1, latestPlanTs = -1;
         double latest5h = -1, latestWeek = -1;
         long latest5hReset = 0, latestWeekReset = 0;
         String latestPlan = "";
 
         for (File file : findCodexLogs(c)) {
-            long[] rateOut = new long[3]; // {tsMs, reset5hMs, resetWeekMs}
+            long[] rateOut = new long[5]; // {ts5hMs, tsWeekMs, reset5hMs, resetWeekMs, planTsMs}
             double[] pctOut = {-1, -1};
             String[] planOut = {""};
             parseCodexFile(file, zone, codexAcc, allAcc, rateOut, pctOut, planOut);
-            if ((pctOut[0] >= 0 || pctOut[1] >= 0) && rateOut[0] >= latestRateTs) {
-                latestRateTs = rateOut[0];
+            if (pctOut[0] >= 0 && rateOut[0] >= latest5hTs) {
+                latest5hTs = rateOut[0];
                 latest5h = pctOut[0];
-                latest5hReset = rateOut[1];
+                latest5hReset = rateOut[2];
+            }
+            if (pctOut[1] >= 0 && rateOut[1] >= latestWeekTs) {
+                latestWeekTs = rateOut[1];
                 latestWeek = pctOut[1];
-                latestWeekReset = rateOut[2];
-                if (!planOut[0].isEmpty()) latestPlan = planOut[0];
+                latestWeekReset = rateOut[3];
+            }
+            if (!planOut[0].isEmpty() && rateOut[4] >= latestPlanTs) {
+                latestPlanTs = rateOut[4];
+                latestPlan = planOut[0];
             }
         }
         if (latest5h >= 0 || latestWeek >= 0) {
@@ -416,20 +422,27 @@ final class TokenStats {
                 if ("event_msg".equals(type) && "token_count".equals(payload.optString("type", ""))) {
                     JSONObject rl = payload.optJSONObject("rate_limits");
                     if (rl != null) {
-                        long rTs = tsMs > 0 ? tsMs : file.lastModified();
-                        if (rTs >= rateOut[0]) {
+                        String limitId = rl.optString("limit_id", "").trim();
+                        if (limitId.isEmpty() || "null".equals(limitId) || "codex".equals(limitId)) {
+                            long rTs = tsMs > 0 ? tsMs : file.lastModified();
                             JSONObject pri = rl.optJSONObject("primary");
                             JSONObject sec = rl.optJSONObject("secondary");
                             double u5 = pri != null && pri.has("used_percent") ? pri.optDouble("used_percent", -1) : -1;
                             double uw = sec != null && sec.has("used_percent") ? sec.optDouble("used_percent", -1) : -1;
-                            if (u5 >= 0 || uw >= 0) {
+                            if (u5 >= 0 && rTs >= rateOut[0]) {
                                 rateOut[0] = rTs;
                                 pctOut[0] = u5;
-                                rateOut[1] = pri != null ? pri.optLong("resets_at", 0L) * 1000L : 0L;
+                                rateOut[2] = pri.optLong("resets_at", 0L) * 1000L;
+                            }
+                            if (uw >= 0 && rTs >= rateOut[1]) {
+                                rateOut[1] = rTs;
                                 pctOut[1] = uw;
-                                rateOut[2] = sec != null ? sec.optLong("resets_at", 0L) * 1000L : 0L;
-                                String pt = rl.optString("plan_type", "").trim();
-                                if (!pt.isEmpty() && !"null".equals(pt)) planOut[0] = pt;
+                                rateOut[3] = sec.optLong("resets_at", 0L) * 1000L;
+                            }
+                            String pt = rl.optString("plan_type", "").trim();
+                            if (!pt.isEmpty() && !"null".equals(pt) && rTs >= rateOut[4]) {
+                                rateOut[4] = rTs;
+                                planOut[0] = pt;
                             }
                         }
                     }

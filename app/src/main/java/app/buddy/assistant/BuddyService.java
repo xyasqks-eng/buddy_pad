@@ -165,6 +165,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
             if (bubble == null) return;
             if (Intent.ACTION_USER_PRESENT.equals(i.getAction())) {
                 Background.afterRestart(BuddyService.this); // (it waits for the phone to be unlocked)
+                Screen.onUnlocked();
                 bubble.setLocked(false);
                 bubble.replayFace(); // an animated picture plays once each time the phone is unlocked (issue #68)
             } else if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
@@ -172,6 +173,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
                 bubble.noticeWaitingCard(); // a card that was on screen when it went dark: its notification now
             } else {
                 boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
+                if (!locked) Screen.onUnlocked();
                 bubble.setLocked(locked);
                 if (!locked) bubble.replayFace(); // (a phone without a lock screen: on is unlocked)
             }
@@ -206,7 +208,9 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
                     screenWasOn = on;
                     keepAwake.update();
                     if (on) {
-                        bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
+                        boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
+                        if (!locked) Screen.onUnlocked();
+                        bubble.setLocked(locked);
                     } else {
                         bubble.setLocked(true);
                         bubble.noticeWaitingCard();

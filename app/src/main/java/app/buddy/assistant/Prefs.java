@@ -430,6 +430,15 @@ final class Prefs {
         sp(c).edit().putInt("pad_panel_height_pct", Math.max(30, Math.min(88, pct))).apply();
     }
 
+    /** Pad landscape floating composer width as a percentage of usable screen width (28..85, default 44). */
+    static int padComposerWidthPct(Context c) {
+        return Math.max(28, Math.min(85, sp(c).getInt("pad_composer_width_pct", 44)));
+    }
+
+    static void setPadComposerWidthPct(Context c, int pct) {
+        sp(c).edit().putInt("pad_composer_width_pct", Math.max(28, Math.min(85, pct))).apply();
+    }
+
     /** The agent of the chat live voice starts from the hold menu or the power button; "" for the default agent. */
     static String liveAgent(Context c) {
         String a = sp(c).getString("live_agent", "");

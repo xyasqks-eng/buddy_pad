@@ -1537,23 +1537,28 @@
     <!-- Explains the "Full app" choice. -->
     <string name="setup_tap_app_info">Opens the chat full screen in Buddy. Hold the bubble for more.</string>
     <!-- Setting: the size of the floating chat panel. Title above two short choices. -->
-    <string name="setup_panel_size">Chat panel size</string>
+    <string name="setup_panel_size">Chat panel size (phone / portrait)</string>
     <!-- Choice: the panel fills the screen. Keep it short. -->
     <string name="setup_panel_full">Full</string>
     <!-- Choice: a smaller panel. Keep it short. -->
     <string name="setup_panel_compact">Compact</string>
-    <string name="setup_panel_size_info">Full goes edge to edge. Compact is smaller and keeps clear of the screen edges, so side gestures keep working.</string>
-    <string name="setup_pad_panel_width">Floating panel width (tablet landscape)</string>
+    <string name="setup_panel_size_info">Applies only in portrait / phone mode. Full goes edge to edge; Compact keeps clear of side gestures.</string>
+    <string name="setup_pad_panel_width">Floating chat window width (tablet landscape)</string>
     <string name="setup_pad_w_38">S 38%</string>
     <string name="setup_pad_w_48">M 48%</string>
     <string name="setup_pad_w_60">L 60%</string>
     <string name="setup_pad_w_75">XL 75%</string>
-    <string name="setup_pad_panel_height">Floating panel height (tablet landscape)</string>
+    <string name="setup_pad_panel_height">Floating chat window height (tablet landscape)</string>
     <string name="setup_pad_h_42">S 42%</string>
     <string name="setup_pad_h_58">M 58%</string>
     <string name="setup_pad_h_72">L 72%</string>
     <string name="setup_pad_h_84">XL 84%</string>
-    <string name="setup_pad_panel_size_info">Adjust the width and height of the bottom-right floating chat overlay in tablet landscape mode. Taller sizes automatically leave room for the input box.</string>
+    <string name="setup_pad_composer_width">Floating input box width (tablet landscape)</string>
+    <string name="setup_pad_cw_34">S 34%</string>
+    <string name="setup_pad_cw_44">M 44%</string>
+    <string name="setup_pad_cw_56">L 56%</string>
+    <string name="setup_pad_cw_70">XL 70%</string>
+    <string name="setup_pad_panel_size_info">Independently adjust the upper floating chat card and the bottom input box in tablet landscape mode.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">One tap opens the mic: say what you want and it sends when you pause. Hold the bubble for the chat and more.</string>
     <string name="setup_read_aloud">Read replies aloud</string>
@@ -3314,4 +3319,16 @@
     <string name="chat_approvals_autopilot_info">Runs tasks end-to-end without routine cards or Smart reviewer pauses. Still asks before payments, banking apps, passwords/OTPs, and destructive actions.</string>
     <string name="setup_default_approvals">Default approvals for new chats</string>
     <string name="autopilot_auto_note">🚀 Autopilot approved: %1$s</string>
+
+    <string name="quota_sheet_title">Live Quota</string>
+    <string name="quota_sheet_syncing">Syncing latest quota…</string>
+    <string name="quota_sheet_sub">Remaining quota and reset times</string>
+    <string name="quota_refresh_btn">Refresh ↻</string>
+    <string name="quota_refreshing_btn">Refreshing…</string>
+    <string name="quota_open_stats_btn">Full stats</string>
+    <string name="quota_badge_fallback">Quota ↻</string>
+    <string name="quota_empty_agy_loading">Fetching Antigravity 5h / weekly quota, please wait…</string>
+    <string name="quota_empty_agy">No Antigravity quota yet — tap Refresh ↻</string>
+    <string name="quota_empty_other">No %1$s quota record yet (send a message or tap Refresh)</string>
+    <string name="quota_window_reset_full">Reset (100%)</string>
 </resources>

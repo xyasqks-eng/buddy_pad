@@ -1356,6 +1356,18 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             if (svc != null) svc.applyPanelSize();
             render();
         }), topGap(10));
+        tap.addView(title(this, getString(R.string.setup_pad_composer_width), 15), topGap(16));
+        tap.addView(segmented(this, new String[][]{
+                {"34", getString(R.string.setup_pad_cw_34)},
+                {"44", getString(R.string.setup_pad_cw_44)},
+                {"56", getString(R.string.setup_pad_cw_56)},
+                {"70", getString(R.string.setup_pad_cw_70)}},
+                String.valueOf(Prefs.padComposerWidthPct(this)), false, v -> {
+            Prefs.setPadComposerWidthPct(this, Integer.parseInt(v));
+            BuddyService svc = BuddyService.get();
+            if (svc != null) svc.applyPanelSize();
+            render();
+        }), topGap(10));
         tap.addView(text(this, getString(R.string.setup_pad_panel_size_info), 13, MUTED), topGap(8));
         ex.addView(tap, full());
         addCard(ex);

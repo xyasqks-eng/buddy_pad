@@ -1389,23 +1389,28 @@
     <!-- Explains the "Full app" choice. -->
     <string name="setup_tap_app_info">在 Buddy 中全屏打开对话。长按气泡可进行更多操作。</string>
     <!-- Setting: the size of the floating chat panel. Title above two short choices. -->
-    <string name="setup_panel_size">对话面板大小</string>
+    <string name="setup_panel_size">对话面板大小（手机 / 竖屏）</string>
     <!-- Choice: the panel fills the screen. Keep it short. -->
     <string name="setup_panel_full">全屏</string>
     <!-- Choice: a smaller panel. Keep it short. -->
     <string name="setup_panel_compact">紧凑</string>
-    <string name="setup_panel_size_info">“全屏”会铺满整个屏幕。“紧凑”更小，并会避开屏幕边缘，因此侧边手势仍可正常使用。</string>
-    <string name="setup_pad_panel_width">悬浮聊天框宽度（平板横屏）</string>
+    <string name="setup_panel_size_info">仅用于手机或竖屏模式；平板横屏的上下两个悬浮窗宽度请在下方分别单独调节。</string>
+    <string name="setup_pad_panel_width">悬浮对话窗宽度（平板横屏）</string>
     <string name="setup_pad_w_38">小 38%</string>
     <string name="setup_pad_w_48">中 48%</string>
     <string name="setup_pad_w_60">大 60%</string>
     <string name="setup_pad_w_75">超大 75%</string>
-    <string name="setup_pad_panel_height">悬浮聊天框高度（平板横屏）</string>
+    <string name="setup_pad_panel_height">悬浮对话窗高度（平板横屏）</string>
     <string name="setup_pad_h_42">小 42%</string>
     <string name="setup_pad_h_58">中 58%</string>
     <string name="setup_pad_h_72">大 72%</string>
     <string name="setup_pad_h_84">超高 84%</string>
-    <string name="setup_pad_panel_size_info" formatted="false">调节平板横屏时右下角悬浮聊天框的宽和高（默认中档 48% × 58%）。选超高档时会自动给底部输入框留出安全空间，不会被顶出屏幕。</string>
+    <string name="setup_pad_composer_width">悬浮输入框宽度（平板横屏）</string>
+    <string name="setup_pad_cw_34">小 34%</string>
+    <string name="setup_pad_cw_44">中 44%</string>
+    <string name="setup_pad_cw_56">大 56%</string>
+    <string name="setup_pad_cw_70">超大 70%</string>
+    <string name="setup_pad_panel_size_info" formatted="false">平板横屏下可分别独立调节上方「悬浮对话窗」的宽高与底部「悬浮输入框」的宽度，互不捆绑。</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">点按一下即可打开麦克风：说出你的需求，停顿时就会发送。长按气泡可打开对话及更多操作。</string>
     <string name="setup_read_aloud">朗读回复</string>
@@ -3012,4 +3017,16 @@
     <string name="chat_approvals_autopilot_info">免除常规确认弹窗与 Smart 逐次拦路，一口气自动完成任务；仍坚守支付、银行、密码/验证码与高危删除红线。</string>
     <string name="setup_default_approvals">新对话默认审批模式</string>
     <string name="autopilot_auto_note">🚀 自动执行已放行：%1$s</string>
+
+    <string name="quota_sheet_title">实时额度</string>
+    <string name="quota_sheet_syncing">正在同步最新额度…</string>
+    <string name="quota_sheet_sub">剩余额度与重置时间</string>
+    <string name="quota_refresh_btn">刷新 ↻</string>
+    <string name="quota_refreshing_btn">刷新中…</string>
+    <string name="quota_open_stats_btn">完整统计</string>
+    <string name="quota_badge_fallback">额度 ↻</string>
+    <string name="quota_empty_agy_loading">正在拉取反重力 5h / 周额度，请稍候…</string>
+    <string name="quota_empty_agy">暂未获取到反重力额度数据，请点击右上角「刷新 ↻」重试</string>
+    <string name="quota_empty_other">暂无 %1$s 额度记录（发送一条消息或点刷新同步）</string>
+    <string name="quota_window_reset_full">已重置（满额）</string>
 </resources>

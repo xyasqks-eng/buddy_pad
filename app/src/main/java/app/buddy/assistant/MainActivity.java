@@ -235,6 +235,15 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             arch.setOnClickListener(v -> setArchivedView(!showArchived));
             top.addView(arch, new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
         }
+        String qb = QuotaSheet.badgeText(this, Prefs.backend(this));
+        if (qb != null) {
+            TextView qBadge = QuotaSheet.makeBadge(this);
+            qBadge.setText(qb);
+            qBadge.setOnClickListener(v -> QuotaSheet.show(this, Prefs.backend(this), this::render));
+            LinearLayout.LayoutParams qbp = wrap();
+            qbp.setMarginEnd(dp(this, 6));
+            top.addView(qBadge, qbp);
+        }
         android.widget.ImageButton search = iconButton(this, R.drawable.ms_search, getString(R.string.search_title));
         search.setOnClickListener(v -> go(SearchActivity.class));
         top.addView(search, new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));

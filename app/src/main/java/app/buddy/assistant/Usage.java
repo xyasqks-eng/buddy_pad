@@ -220,12 +220,16 @@ final class Usage {
         }
         StringBuilder sb = new StringBuilder();
         long now = System.currentTimeMillis();
-        if (p.contains(FIVE) && p.getLong(FIVE + "_reset", 0) >= now) {
-            sb.append("5h ").append(Math.max(0, 100 - p.getInt(FIVE, 0))).append("%");
+        if (p.contains(FIVE)) {
+            long r5 = p.getLong(FIVE + "_reset", 0);
+            int rem5 = (r5 > 0 && r5 < now) ? 100 : Math.max(0, 100 - p.getInt(FIVE, 0));
+            sb.append("5h ").append(rem5).append("%");
         }
-        if (p.contains(WEEK) && p.getLong(WEEK + "_reset", 0) >= now) {
+        if (p.contains(WEEK)) {
+            long rw = p.getLong(WEEK + "_reset", 0);
+            int remW = (rw > 0 && rw < now) ? 100 : Math.max(0, 100 - p.getInt(WEEK, 0));
             if (sb.length() > 0) sb.append(" · ");
-            sb.append("周 ").append(Math.max(0, 100 - p.getInt(WEEK, 0))).append("%");
+            sb.append("周 ").append(remW).append("%");
         }
         return sb.length() > 0 ? sb.toString() : null;
     }
@@ -277,11 +281,21 @@ final class Usage {
         String grp = "claude".equals(agent) ? "Claude 套餐"
                 : ("codex".equals(agent) && !plan.isEmpty() ? ("Codex · " + Character.toUpperCase(plan.charAt(0)) + plan.substring(1)) : "Codex 套餐");
         long now = System.currentTimeMillis();
-        if (p.contains(FIVE) && (p.getLong(FIVE + "_reset", 0) == 0 || p.getLong(FIVE + "_reset", 0) >= now)) {
-            addBar(c, out, grp, "5 小时剩余", Math.max(0, 100 - p.getInt(FIVE, 0)), p.getLong(FIVE + "_reset", 0));
+        if (p.contains(FIVE)) {
+            long r5 = p.getLong(FIVE + "_reset", 0);
+            if (r5 > 0 && r5 < now) {
+                out.add(new String[]{grp, "5 小时剩余", "100", c.getString(R.string.quota_window_reset_full)});
+            } else {
+                addBar(c, out, grp, "5 小时剩余", Math.max(0, 100 - p.getInt(FIVE, 0)), r5);
+            }
         }
-        if (p.contains(WEEK) && (p.getLong(WEEK + "_reset", 0) == 0 || p.getLong(WEEK + "_reset", 0) >= now)) {
-            addBar(c, out, grp, "一周剩余", Math.max(0, 100 - p.getInt(WEEK, 0)), p.getLong(WEEK + "_reset", 0));
+        if (p.contains(WEEK)) {
+            long rw = p.getLong(WEEK + "_reset", 0);
+            if (rw > 0 && rw < now) {
+                out.add(new String[]{grp, "一周剩余", "100", c.getString(R.string.quota_window_reset_full)});
+            } else {
+                addBar(c, out, grp, "一周剩余", Math.max(0, 100 - p.getInt(WEEK, 0)), rw);
+            }
         }
         return out;
     }

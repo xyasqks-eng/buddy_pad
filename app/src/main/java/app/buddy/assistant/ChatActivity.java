@@ -38,7 +38,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private LinearLayout messages, strip, approval;
     private ScrollView scroll;
     private TextView title, chipText, stripText;
-    private UsageGauge usage;
+    private TextView quotaBadge;
     /** The Linux tools chip beside the model chip. */
     private LinearLayout linux;
     private LinearLayout agentChip;
@@ -210,15 +210,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         cp.topMargin = dp(this, 3);
         titles.addView(chips, cp);
         top.addView(titles, weight1());
-        // how much of the plan is used (Claude Code, Codex): a small speedometer; a tap says both windows and resets
-        usage = new UsageGauge(this);
-        usage.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 44)));
-        usage.setBackgroundResource(ripple(this, true));
-        usage.setOnClickListener(v -> {
-            String full = Usage.line(this, ses.backend);
-            if (full != null) Toast.makeText(this, full, Toast.LENGTH_LONG).show();
-        });
-        top.addView(usage);
+        quotaBadge = QuotaSheet.makeBadge(this);
+        quotaBadge.setOnClickListener(v -> QuotaSheet.show(this, ses != null ? ses.backend : Prefs.backend(this), this::refresh));
+        LinearLayout.LayoutParams quotaBadgeLp = wrap();
+        quotaBadgeLp.setMarginEnd(dp(this, 4));
+        top.addView(quotaBadge, quotaBadgeLp);
         // agents never change these, even when they may tap Buddy's screens
         options = protect(iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), MUTED));
         options.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
@@ -3481,10 +3477,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 linux.setContentDescription(getString(R.string.chat_linux_tools));
             }
         }
-        int used = Usage.peak(this, ses.backend);
-        usage.set(used);
-        usage.setContentDescription(Usage.shortLine(this, ses.backend));
-        usage.setVisibility(used < 0 ? View.GONE : View.VISIBLE);
+        String qb = QuotaSheet.badgeText(this, ses.backend);
+        quotaBadge.setText(qb != null ? qb : "");
+        quotaBadge.setVisibility(qb == null ? View.GONE : View.VISIBLE);
         if (linux != null) paintLinuxChip(this, linux, ses.dev);
         if (approvals != null) {
             approvals.setVisibility(hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
