@@ -32,7 +32,9 @@ public class TokenUsageActivity extends Screen {
     };
 
     private LinearLayout content;
+    private TokenStats.MultiSnapshot multi;
     private TokenStats.Snapshot snapshot;
+    private String selectedAgent = "all";
     private boolean loading = true;
     private boolean includeCache = true;
     private int chartMode = TokenHeatmapView.MODE_DAILY;
@@ -43,11 +45,16 @@ public class TokenUsageActivity extends Screen {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        snapshot = TokenStats.cached();
-        loading = (snapshot == null);
+        multi = TokenStats.cachedAll();
+        snapshot = activeSnapshot();
+        loading = (multi == null);
         buildShell();
         render();
         reloadData(true);
+    }
+
+    private TokenStats.Snapshot activeSnapshot() {
+        return multi == null ? null : multi.forAgent(selectedAgent);
     }
 
     private void buildShell() {
@@ -99,13 +106,15 @@ public class TokenUsageActivity extends Screen {
         loading = true;
         if (refreshBtn != null) refreshBtn.setAlpha(0.45f);
         new Thread(() -> {
-            TokenStats.Snapshot snap = TokenStats.load(getApplicationContext());
+            TokenStats.MultiSnapshot ms = TokenStats.loadAll(getApplicationContext());
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                snapshot = snap;
+                multi = ms;
+                snapshot = activeSnapshot();
                 loading = false;
-                if (selectedDay == null || (snap != null && !snap.byDay.containsKey(selectedDay))) {
-                    selectedDay = (snap != null && !snap.byDay.isEmpty()) ? snap.byDay.lastKey() : (snap != null ? snap.today : null);
+                if (selectedDay == null || (snapshot != null && !snapshot.byDay.containsKey(selectedDay))) {
+                    selectedDay = (snapshot != null && !snapshot.byDay.isEmpty())
+                            ? snapshot.byDay.lastKey() : (snapshot != null ? snapshot.today : null);
                 }
                 if (refreshBtn != null) refreshBtn.setAlpha(1f);
                 render();
@@ -122,14 +131,20 @@ public class TokenUsageActivity extends Screen {
     private void render() {
         if (content == null || isFinishing() || isDestroyed()) return;
         content.removeAllViews();
+        snapshot = activeSnapshot();
 
         boolean wide = getResources().getDisplayMetrics().widthPixels >= dp(this, 680);
+
+        // 0. Agent switcher pills (All / Antigravity / Codex / Claude)
+        if (multi != null && multi.agents.size() > 1) {
+            content.addView(buildAgentTabs(), marginBottom(10));
+        }
 
         // 1. Minimal centered profile header (Codex style)
         content.addView(buildProfileHeader(), marginBottom(18));
 
         if (snapshot == null) {
-            TextView msg = text(this, loading ? "正在统计本地 Antigravity 日志…" : "暂无本地 Token 使用记录", 14, MUTED);
+            TextView msg = text(this, loading ? "正在统计本地日志…" : "暂无本地 Token 使用记录", 14, MUTED);
             msg.setGravity(Gravity.CENTER);
             msg.setPadding(0, dp(this, 48), 0, dp(this, 48));
             content.addView(msg, full());
@@ -169,10 +184,41 @@ public class TokenUsageActivity extends Screen {
         content.addView(buildDailyListCard(), marginBottom(8));
     }
 
+    private View buildAgentTabs() {
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout r = row(this);
+        r.setGravity(Gravity.CENTER);
+        for (int i = 0; i < multi.agents.size(); i++) {
+            final String ag = multi.agents.get(i);
+            boolean active = ag.equals(selectedAgent);
+            String label = "all".equals(ag) ? getString(R.string.usage_agent_all) : Account.nameOf(ag);
+            TextView pill = text(this, label, 13, active ? ACCENT_TEXT : MUTED);
+            pill.setTypeface(sans(this, active ? 600 : 400));
+            pill.setPaddingRelative(dp(this, 14), dp(this, 7), dp(this, 14), dp(this, 7));
+            pill.setBackground(outlined(this, active ? ACCENT_SOFT : CARD, 18, active ? ACCENT : LINE, 1));
+            pill.setOnClickListener(v -> {
+                if (!ag.equals(selectedAgent)) {
+                    selectedAgent = ag;
+                    snapshot = activeSnapshot();
+                    selectedDay = (snapshot != null && !snapshot.byDay.isEmpty())
+                            ? snapshot.byDay.lastKey() : (snapshot != null ? snapshot.today : null);
+                    render();
+                }
+            });
+            LinearLayout.LayoutParams lp = wrap();
+            if (i > 0) lp.setMarginStart(dp(this, 8));
+            r.addView(pill, lp);
+        }
+        hsv.addView(r);
+        return hsv;
+    }
+
     private View buildProfileHeader() {
         LinearLayout header = column(this);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
-        header.setPadding(0, dp(this, 8), 0, dp(this, 4));
+        header.setPadding(0, dp(this, 4), 0, dp(this, 4));
 
         FrameLayout avatar = new FrameLayout(this);
         int blueSoft = DARK ? 0x2E4DA3FF : 0x1F1A84FF;
@@ -182,16 +228,37 @@ public class TokenUsageActivity extends Screen {
                 new FrameLayout.LayoutParams(dp(this, 26), dp(this, 26), Gravity.CENTER));
         header.addView(avatar, new LinearLayout.LayoutParams(dp(this, 54), dp(this, 54)));
 
-        String email = Account.AGY.email != null ? Account.AGY.email.trim() : "";
-        String displayTitle = email.contains("@") ? email.substring(0, email.indexOf('@')) : "Antigravity";
+        String displayTitle;
+        String subStr;
+        if ("all".equals(selectedAgent)) {
+            displayTitle = getString(R.string.usage_all_agents_title);
+            StringBuilder sb = new StringBuilder();
+            if (multi != null) {
+                for (String a : multi.agents) {
+                    if ("all".equals(a)) continue;
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append(Account.nameOf(a));
+                }
+            }
+            subStr = getString(R.string.usage_local_stats_prefix) + (sb.length() > 0 ? sb.toString() : "All");
+        } else {
+            Account acc = Account.of(selectedAgent);
+            String email = acc.email != null ? acc.email.trim() : "";
+            displayTitle = email.contains("@") ? email.substring(0, email.indexOf('@')) : Account.nameOf(selectedAgent);
+            String plan = acc.plan != null && !acc.plan.trim().isEmpty() ? acc.plan.trim() : "";
+            if (plan.isEmpty() && "codex".equals(selectedAgent)) {
+                String pt = Usage.planType(this, "codex");
+                if (!pt.isEmpty()) plan = "ChatGPT " + Character.toUpperCase(pt.charAt(0)) + pt.substring(1);
+            }
+            if (plan.isEmpty()) plan = Account.nameOf(selectedAgent);
+            subStr = email.isEmpty() ? (getString(R.string.usage_local_stats_prefix) + plan) : (email + " · " + plan);
+        }
+
         TextView nameTv = title(this, displayTitle, 22);
         nameTv.setTypeface(sans(this, 700));
         nameTv.setPadding(0, dp(this, 10), 0, 0);
         header.addView(nameTv, wrap());
 
-        String plan = Account.AGY.plan != null && !Account.AGY.plan.trim().isEmpty()
-                ? Account.AGY.plan.trim() : "Antigravity";
-        String subStr = email.isEmpty() ? ("本地会话统计 · " + plan) : (email + " · " + plan);
         TextView subTv = text(this, subStr, 13, MUTED);
         subTv.setPadding(0, dp(this, 3), 0, 0);
         header.addView(subTv, wrap());
@@ -382,26 +449,36 @@ public class TokenUsageActivity extends Screen {
         LinearLayout card = panelCard();
         card.setPadding(dp(this, 18), dp(this, 16), dp(this, 18), dp(this, 14));
 
+        boolean showAgy = "all".equals(selectedAgent) || "agy".equals(selectedAgent);
+        boolean showCodex = "all".equals(selectedAgent) || "codex".equals(selectedAgent);
+        boolean showClaude = "all".equals(selectedAgent) || "claude".equals(selectedAgent);
+
+        String titleStr = "all".equals(selectedAgent) ? getString(R.string.usage_quota_all_title)
+                : (Account.nameOf(selectedAgent) + " " + getString(R.string.usage_quota_live_suffix));
         LinearLayout hdr = row(this);
-        hdr.addView(title(this, "Antigravity 实时额度", 15), weight1());
-        TextView status = text(this, Usage.isAgyRefreshing() ? "刷新中…" : "点击刷新", 12, ACCENT_TEXT);
+        hdr.addView(title(this, titleStr, 15), weight1());
+        TextView status = text(this, (showAgy && Usage.isAgyRefreshing()) ? "刷新中…" : "点击刷新", 12, ACCENT_TEXT);
         status.setPaddingRelative(dp(this, 6), dp(this, 2), dp(this, 2), dp(this, 2));
-        status.setOnClickListener(v -> reloadData(true));
+        status.setOnClickListener(v -> reloadData(showAgy));
         hdr.addView(status, wrap());
         card.addView(hdr, marginBottom(10));
 
-        List<String[]> bars = Usage.bars(this, "agy");
-        if (bars.isEmpty()) {
-            TextView empty = text(this, Usage.isAgyRefreshing()
+        List<String[]> combined = new ArrayList<>();
+        if (showAgy) combined.addAll(Usage.bars(this, "agy"));
+        if (showCodex) combined.addAll(Usage.bars(this, "codex"));
+        if (showClaude) combined.addAll(Usage.bars(this, "claude"));
+
+        if (combined.isEmpty()) {
+            TextView empty = text(this, (showAgy && Usage.isAgyRefreshing())
                     ? "正在向 Antigravity 查询 5 小时与周额度…"
-                    : "暂未获取到额度数据，点右上角刷新重试", 13, MUTED);
+                    : "暂未获取到额度数据，点右上角刷新或先发一条消息", 13, MUTED);
             empty.setPadding(0, dp(this, 6), 0, dp(this, 6));
             card.addView(empty, full());
             return card;
         }
 
-        for (int i = 0; i < bars.size(); i++) {
-            String[] b = bars.get(i);
+        for (int i = 0; i < combined.size(); i++) {
+            String[] b = combined.get(i);
             String label = b[0] + " · " + b[1];
             String pctStr = b[2];
             String resetStr = b.length > 3 ? b[3] : "";
@@ -410,7 +487,7 @@ public class TokenUsageActivity extends Screen {
                 pct = Integer.parseInt(pctStr.replace("%", "").trim());
             } catch (Exception ignored) {
             }
-            card.addView(quotaBarRow(label, pct, resetStr), i < bars.size() - 1 ? marginBottom(10) : full());
+            card.addView(quotaBarRow(label, pct, resetStr), i < combined.size() - 1 ? marginBottom(10) : full());
         }
         return card;
     }

@@ -25,6 +25,11 @@ final class Collab {
     static final String ROLE_BRAIN = CollabCore.ROLE_BRAIN;
     static final String ROLE_HAND = CollabCore.ROLE_HAND;
     static final String ROLE_REVIEWER = CollabCore.ROLE_REVIEWER;
+    static final String ROLE_FAST = CollabCore.ROLE_FAST;
+
+    static final String TIER_FAST = CollabCore.TIER_FAST;
+    static final String TIER_STANDARD = CollabCore.TIER_STANDARD;
+    static final String TIER_DEEP = CollabCore.TIER_DEEP;
 
     static final int MAX_LOG_ENTRIES = CollabCore.MAX_LOG_ENTRIES;
     static final int MAX_ENTRY_CHARS = CollabCore.MAX_ENTRY_CHARS;
@@ -67,11 +72,13 @@ final class Collab {
     static final class Config {
         final Set<String> allowedAgents = new LinkedHashSet<>();
         final Map<String, RoleSpec> roles = new LinkedHashMap<>();
+        final Map<String, RoleSpec> tiers = new LinkedHashMap<>();
 
         CollabCore.Config toCore() {
             CollabCore.Config c = new CollabCore.Config();
             c.allowedAgents.addAll(allowedAgents);
             c.roles.putAll(roles);
+            c.tiers.putAll(tiers);
             return c;
         }
 
@@ -82,6 +89,10 @@ final class Collab {
                 CollabCore.RoleSpec rs = e.getValue();
                 if (rs != null) c.roles.put(e.getKey(), new RoleSpec(rs.role, rs.agent, rs.model, rs.effort, rs.specialty));
             }
+            for (Map.Entry<String, CollabCore.RoleSpec> e : core.tiers.entrySet()) {
+                CollabCore.RoleSpec rs = e.getValue();
+                if (rs != null) c.tiers.put(e.getKey(), new RoleSpec(rs.role, rs.agent, rs.model, rs.effort, rs.specialty));
+            }
             return c;
         }
 
@@ -90,9 +101,14 @@ final class Collab {
             for (Map.Entry<String, RoleSpec> e : roles.entrySet()) {
                 if (e.getValue() != null) r.put(e.getKey(), e.getValue().toJson());
             }
+            JSONObject t = new JSONObject();
+            for (Map.Entry<String, RoleSpec> e : tiers.entrySet()) {
+                if (e.getValue() != null) t.put(e.getKey(), e.getValue().toJson());
+            }
             return new JSONObject()
                     .put("allowed", new JSONArray(allowedAgents))
-                    .put("roles", r);
+                    .put("roles", r)
+                    .put("tiers", t);
         }
 
         static Config fromJson(String json, List<String> fallbackAgents) {
@@ -113,7 +129,7 @@ final class Collab {
                     c.allowedAgents.addAll(def.allowedAgents);
                 }
                 JSONObject r = o.optJSONObject("roles");
-                for (String key : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER)) {
+                for (String key : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER, ROLE_FAST)) {
                     RoleSpec parsed = r == null ? null : RoleSpec.fromJson(key, r.optJSONObject(key));
                     RoleSpec base = def.roles.get(key);
                     if (parsed == null) {
@@ -122,6 +138,18 @@ final class Collab {
                         if (parsed.agent.isEmpty() && base != null) parsed.agent = base.agent;
                         if (parsed.specialty.isEmpty() && base != null) parsed.specialty = base.specialty;
                         c.roles.put(key, parsed);
+                    }
+                }
+                JSONObject t = o.optJSONObject("tiers");
+                for (String key : Arrays.asList(TIER_FAST, TIER_STANDARD, TIER_DEEP)) {
+                    RoleSpec parsed = t == null ? null : RoleSpec.fromJson(key, t.optJSONObject(key));
+                    RoleSpec base = def.tiers.get(key);
+                    if (parsed == null) {
+                        if (base != null) c.tiers.put(key, base.copy());
+                    } else {
+                        if (parsed.agent.isEmpty() && base != null) parsed.agent = base.agent;
+                        if (parsed.specialty.isEmpty() && base != null) parsed.specialty = base.specialty;
+                        c.tiers.put(key, parsed);
                     }
                 }
                 return c;
@@ -173,6 +201,10 @@ final class Collab {
         return CollabCore.defaultSpecialty(role);
     }
 
+    static String defaultTierSpecialty(String tier) {
+        return CollabCore.defaultTierSpecialty(tier);
+    }
+
     static Config defaultConfig(List<String> signedInAgents) {
         return Config.fromCore(CollabCore.defaultConfig(signedInAgents));
     }
@@ -199,6 +231,10 @@ final class Collab {
 
     static String roleEmoji(String role) {
         return CollabCore.roleEmoji(role);
+    }
+
+    static String tierEmoji(String tier) {
+        return CollabCore.tierEmoji(tier);
     }
 
     static boolean activeFor(Context c, Sessions.Session ses) {
@@ -246,15 +282,26 @@ final class Collab {
                 Prefs.collabDiscuss(c),
                 Prefs.collabWriteProject(c),
                 ses != null && ses.dev,
-                ses == null ? "" : ses.backend
+                ses == null ? "" : ses.backend,
+                Prefs.collabTierRouting(c),
+                Prefs.collabAutoReview(c)
         );
     }
 
     static RoleSpec resolveTarget(Context c, String roleIn, String agentIn, String modelIn, String effortIn, String[] errorOut) {
+        return resolveTarget(c, roleIn, agentIn, modelIn, effortIn, "", errorOut);
+    }
+
+    static RoleSpec resolveTarget(Context c, String roleIn, String agentIn, String modelIn, String effortIn,
+                                  String tierIn, String[] errorOut) {
         Config cfg = loadConfig(c);
         List<String> ready = signedInAgents(c);
         String role = roleIn == null ? "" : roleIn.trim().toLowerCase(java.util.Locale.ROOT);
-        RoleSpec base = role.isEmpty() ? null : cfg.roles.get(role);
+        String tier = tierIn == null ? "" : tierIn.trim().toLowerCase(java.util.Locale.ROOT);
+        RoleSpec roleBase = role.isEmpty() ? null : cfg.roles.get(role);
+        RoleSpec tierBase = (!tier.isEmpty() && Prefs.collabTierRouting(c)) ? cfg.tiers.get(tier) : null;
+        RoleSpec base = tierBase != null ? tierBase : roleBase;
+
         String agent = agentIn == null ? "" : agentIn.trim().toLowerCase(java.util.Locale.ROOT);
         if (agent.isEmpty() && base != null) agent = base.agent;
         if (agent.isEmpty()) {
@@ -289,12 +336,13 @@ final class Collab {
         if (model.isEmpty()) model = Models.agentDefault(agent);
         if (effort.isEmpty()) effort = Models.agentDefaultEffort(agent);
         String resolvedRole = !role.isEmpty() ? role : inferRole(cfg, agent);
-        String specText = base != null ? base.specialty : defaultSpecialty(resolvedRole);
+        String specText = roleBase != null ? roleBase.specialty
+                : (base != null ? base.specialty : defaultSpecialty(resolvedRole));
         return new RoleSpec(resolvedRole, agent, model, effort, specText);
     }
 
     private static String inferRole(Config cfg, String agent) {
-        for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER)) {
+        for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER, ROLE_FAST)) {
             RoleSpec rs = cfg.roles.get(role);
             if (rs != null && agent.equals(rs.agent)) return role;
         }
@@ -319,10 +367,10 @@ final class Collab {
                 if (tok.isEmpty()) continue;
                 String[] err = {null};
                 RoleSpec spec;
-                if (ROLE_BRAIN.equals(tok) || ROLE_HAND.equals(tok) || ROLE_REVIEWER.equals(tok)) {
-                    spec = resolveTarget(c, tok, "", "", "", err);
+                if (ROLE_BRAIN.equals(tok) || ROLE_HAND.equals(tok) || ROLE_REVIEWER.equals(tok) || ROLE_FAST.equals(tok)) {
+                    spec = resolveTarget(c, tok, "", "", "", "", err);
                 } else {
-                    spec = resolveTarget(c, "", tok, "", "", err);
+                    spec = resolveTarget(c, "", tok, "", "", "", err);
                 }
                 if (spec != null && seenAgents.add(spec.agent)) {
                     out.add(spec);
@@ -331,19 +379,19 @@ final class Collab {
         }
 
         if (out.isEmpty()) {
-            for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER)) {
+            for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER, ROLE_FAST)) {
                 RoleSpec rs = cfg.roles.get(role);
                 if (rs != null && cfg.allowedAgents.contains(rs.agent) && ready.contains(rs.agent)
                         && seenAgents.add(rs.agent)) {
                     String[] err = {null};
-                    RoleSpec resolved = resolveTarget(c, role, "", "", "", err);
+                    RoleSpec resolved = resolveTarget(c, role, "", "", "", "", err);
                     if (resolved != null) out.add(resolved);
                 }
             }
             for (String a : enabledAgents(cfg, ready)) {
                 if (seenAgents.add(a)) {
                     String[] err = {null};
-                    RoleSpec resolved = resolveTarget(c, "", a, "", "", err);
+                    RoleSpec resolved = resolveTarget(c, "", a, "", "", "", err);
                     if (resolved != null) out.add(resolved);
                 }
             }

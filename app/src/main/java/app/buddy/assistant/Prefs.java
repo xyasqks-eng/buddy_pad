@@ -888,6 +888,36 @@ final class Prefs {
         sp(c).edit().putString("collab_config", json == null ? "" : json).apply();
     }
 
+    /** Difficulty-tier routing switch in collaboration mode. */
+    static boolean collabTierRouting(Context c) {
+        return sp(c).getBoolean("collab_tier_routing", true);
+    }
+
+    static void setCollabTierRouting(Context c, boolean on) {
+        sp(c).edit().putBoolean("collab_tier_routing", on).apply();
+    }
+
+    /** Optional auto-review after Hand completes in brain_hand mode. */
+    static boolean collabAutoReview(Context c) {
+        return sp(c).getBoolean("collab_auto_review", false);
+    }
+
+    static void setCollabAutoReview(Context c, boolean on) {
+        sp(c).edit().putBoolean("collab_auto_review", on).apply();
+    }
+
+    /** Default approval mode for newly created user chats: "", "routine", "autopilot", or "strict". */
+    static String defaultApprovals(Context c) {
+        String m = sp(c).getString("default_approvals", "");
+        if (!"".equals(m) && !"routine".equals(m) && !"autopilot".equals(m) && !"strict".equals(m)) return "";
+        return m;
+    }
+
+    static void setDefaultApprovals(Context c, String mode) {
+        String v = ("routine".equals(mode) || "autopilot".equals(mode) || "strict".equals(mode)) ? mode : "";
+        sp(c).edit().putString("default_approvals", v).apply();
+    }
+
     /** Earlier builds' model list for an agent's API key: only cleared now (see Providers.migrate). */
     static void setKeyModels(Context c, String agent, String json) {
         sp(c).edit().putString("key_models_" + agent, json).apply();

@@ -2014,6 +2014,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final Dialog[] d = new Dialog[1];
         String[][] choices = {{"", getString(R.string.chat_approvals_ask_info, getString(R.string.perms_title))},
                 {"routine", getString(R.string.chat_approvals_routine_info)},
+                {"autopilot", getString(R.string.chat_approvals_autopilot_info)},
                 {"strict", getString(R.string.chat_approvals_strict_info, getString(R.string.perms_mode_trust))}};
         for (String[] ch : choices) {
             LinearLayout r = row(this);
@@ -2173,12 +2174,23 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         Collab.RoleSpec b = cfg.roles.get(Collab.ROLE_BRAIN);
         Collab.RoleSpec h = cfg.roles.get(Collab.ROLE_HAND);
         Collab.RoleSpec r = cfg.roles.get(Collab.ROLE_REVIEWER);
+        Collab.RoleSpec f = cfg.roles.get(Collab.ROLE_FAST);
         String summary = "🧠 " + (b == null ? "-" : Collab.agentLabel(b.agent))
-                + "  ·  🛠️ " + (h == null ? "-" : Collab.agentLabel(h.agent))
-                + "  ·  🔍 " + (r == null ? "-" : Collab.agentLabel(r.agent));
+                + " · 🛠️ " + (h == null ? "-" : Collab.agentLabel(h.agent))
+                + " · 🔍 " + (r == null ? "-" : Collab.agentLabel(r.agent))
+                + " · ⚡ " + (f == null ? "-" : Collab.agentLabel(f.agent));
         TextView rolesTv = text(this, summary, 13, MUTED);
         rolesTv.setPaddingRelative(0, dp(this, 10), 0, dp(this, 4));
         c.addView(rolesTv, full());
+
+        if (Collab.MODE_BRAIN_HAND.equals(Collab.effectiveMode(this, ses))) {
+            LinearLayout arSw = switchRow(this, getString(R.string.collab_auto_review_switch),
+                    getString(R.string.collab_auto_review_short), Prefs.collabAutoReview(this), on -> {
+                        Prefs.setCollabAutoReview(this, on);
+                    });
+            arSw.setPaddingRelative(dp(this, 4), dp(this, 6), dp(this, 4), dp(this, 4));
+            c.addView(arSw, full());
+        }
 
         Button cfgBtn = button(this, getString(R.string.collab_configure_btn), false);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 46));

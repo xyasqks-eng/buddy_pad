@@ -313,6 +313,7 @@ final class Sessions {
         s.dev = dev;
         s.effort = Prefs.agentDefaultEffort(app, backend);
         s.collab = false;
+        s.approvals = Prefs.defaultApprovals(app);
         s.background = Prefs.backgroundPaired(app) && Prefs.backgroundDefault(app);
         all.add(0, s);
         if (select || current == null || !all.contains(current)) current = s;

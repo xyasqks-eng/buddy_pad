@@ -83,12 +83,13 @@ final class Helpers {
                 JSONObject o = tasks.optJSONObject(i);
                 if (o == null || o.optString("task", "").trim().isEmpty()) continue;
                 String role = o.optString("role", "").trim();
+                String tier = o.optString("tier", "").trim();
                 String ag = o.optString("agent", "").trim();
                 String mod = o.optString("model", "").trim();
                 String eff = o.optString("effort", "").trim();
-                if (!role.isEmpty() || !ag.isEmpty() || !mod.isEmpty() || !eff.isEmpty()) {
+                if (!role.isEmpty() || !tier.isEmpty() || !ag.isEmpty() || !mod.isEmpty() || !eff.isEmpty()) {
                     String[] err = {null};
-                    Collab.RoleSpec sp = Collab.resolveTarget(svc, role, ag, mod, eff, err);
+                    Collab.RoleSpec sp = Collab.resolveTarget(svc, role, ag, mod, eff, tier, err);
                     if (sp == null) return err[0];
                     specs.add(sp);
                 } else {
@@ -286,11 +287,12 @@ final class Helpers {
         if (task.isEmpty()) return "Give \"task\" describing what the teammate should do.";
 
         final String roleIn = a.optString("role", "").trim();
+        final String tierIn = a.optString("tier", "").trim();
         final String agentIn = a.optString("agent", "").trim();
         final String modelIn = a.optString("model", "").trim();
         final String effortIn = a.optString("effort", "").trim();
         final String[] errOut = {null};
-        final Collab.RoleSpec spec = Collab.resolveTarget(svc, roleIn, agentIn, modelIn, effortIn, errOut);
+        final Collab.RoleSpec spec = Collab.resolveTarget(svc, roleIn, agentIn, modelIn, effortIn, tierIn, errOut);
         if (spec == null) return errOut[0];
 
         final boolean continueSession = a.optBoolean("continue_session", true);

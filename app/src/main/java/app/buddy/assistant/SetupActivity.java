@@ -1436,6 +1436,9 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         perms.setOnClickListener(v -> startActivity(new android.content.Intent(this, AppPermissionsActivity.class)));
         ex.addView(perms, full());
         ex.addView(divider(), lineParams());
+        ex.addView(protect(valueRow(getString(R.string.setup_default_approvals),
+                Ui.approvalsName(this, Prefs.defaultApprovals(this)), v -> defaultApprovalsSheet())), full());
+        ex.addView(divider(), lineParams());
         ex.addView(protect(switchRow(this, getString(R.string.setup_ask_new_apps),
                 getString(R.string.setup_ask_new_apps_info, getString(R.string.perms_title)),
                 Prefs.askNewApps(this), on -> Prefs.setAskNewApps(this, on))), full());
@@ -1470,6 +1473,39 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             ex.addView(warning(this, getString(R.string.setup_dev_mode_warning)), wp);
         }
         addCard(ex);
+    }
+
+    private void defaultApprovalsSheet() {
+        LinearLayout c = protect(column(this));
+        c.addView(title(this, getString(R.string.setup_default_approvals), 18));
+        TextView info = text(this, getString(R.string.chat_approvals_info), 13, MUTED);
+        info.setPaddingRelative(0, dp(this, 4), 0, dp(this, 8));
+        c.addView(info, full());
+        final Dialog[] d = new Dialog[1];
+        String cur = Prefs.defaultApprovals(this);
+        String[][] choices = {{"", getString(R.string.chat_approvals_ask_info, getString(R.string.perms_title))},
+                {"routine", getString(R.string.chat_approvals_routine_info)},
+                {"autopilot", getString(R.string.chat_approvals_autopilot_info)},
+                {"strict", getString(R.string.chat_approvals_strict_info, getString(R.string.perms_mode_trust))}};
+        for (String[] ch : choices) {
+            LinearLayout r = row(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 10));
+            r.setBackgroundResource(ripple(this, false));
+            LinearLayout t = column(this);
+            t.addView(title(this, Ui.approvalsName(this, ch[0]), 15));
+            t.addView(text(this, ch[1], 13, MUTED));
+            r.addView(t, weight1());
+            if (ch[0].equals(cur)) r.addView(icon(this, R.drawable.ms_check, ACCENT, 22));
+            r.setOnClickListener(v -> {
+                d[0].dismiss();
+                Prefs.setDefaultApprovals(this, ch[0]);
+                render();
+            });
+            c.addView(r, full());
+        }
+        d[0] = bottomSheet(this, c);
+        d[0].show();
     }
 
     /** Background and automation: background mode and scheduled tasks (the background browser follows). */

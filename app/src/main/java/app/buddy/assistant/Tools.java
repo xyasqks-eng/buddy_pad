@@ -289,7 +289,8 @@ final class Tools {
                 .put("phone", boolProp("Default true. False for a part that needs no app "
                         + "(the web, files, thinking): that sub-agent takes no phone screen"));
         if (collabActive) {
-            delegateProps.put("role", strProp("Optional collaboration role: \"brain\", \"hand\", or \"reviewer\""))
+            delegateProps.put("role", strProp("Optional collaboration role: \"brain\", \"hand\", \"reviewer\", or \"fast\""))
+                    .put("tier", strProp("Optional difficulty tier: \"fast\", \"standard\", or \"deep\""))
                     .put("agent", strProp("Optional target agent id: \"agy\", \"codex\", \"claude\", etc."))
                     .put("model", strProp("Optional model id override for this teammate"))
                     .put("effort", strProp("Optional reasoning effort override"));
@@ -322,11 +323,12 @@ final class Tools {
         if (collabActive) {
             t.put(tool("team_ask",
                     "Multi-model collaboration: send a task or follow-up message to a teammate role (brain, hand, "
-                            + "reviewer) or specific agent (agy, codex, claude, etc.) and get its reply. When "
+                            + "reviewer, fast), difficulty tier (fast, standard, deep), or specific agent (agy, codex, etc.) and get its reply. When "
                             + "continue_session is true (default), reuses that teammate's existing conversation so you "
                             + "can iterate and review back-and-forth without losing context.",
                     props().put("task", strProp("Clear task, review request, or follow-up for the teammate"))
-                            .put("role", strProp("Configured team role: \"brain\", \"hand\", or \"reviewer\""))
+                            .put("role", strProp("Configured team role: \"brain\", \"hand\", \"reviewer\", or \"fast\""))
+                            .put("tier", strProp("Optional difficulty tier: \"fast\", \"standard\", or \"deep\" (routes to configured model for that difficulty)"))
                             .put("agent", strProp("Optional agent override, e.g. \"codex\" or \"agy\""))
                             .put("model", strProp("Optional model override"))
                             .put("effort", strProp("Optional reasoning effort override"))
@@ -662,6 +664,18 @@ final class Tools {
                             + "passwords, security settings), is in another app or the background browser, or is one "
                             + "they set to always ask.");
                 }
+                if (!ruleRun() && Guard.autopilot(svc) && Guard.autopilotText(summary)
+                        && (front == null || Guard.allowable(svc, front))) {
+                    final String chatId = McpServer.CALLER_CHAT.get();
+                    final String noteText = svc.getString(R.string.autopilot_auto_note, ChatHub.clip(summary, 80));
+                    svc.runOnMain(() -> {
+                        ChatHub hub = ChatHub.get(svc);
+                        Sessions.Session s = hub.sessions.find(chatId);
+                        if (s != null) hub.note(s, Bubble.Kind.STEP, noteText);
+                    });
+                    Guard.approved(summary, false);
+                    return text("APPROVED automatically (Autopilot mode): proceed directly. Buddy still asks the user for payments, banking apps, passwords/OTPs, and destructive actions.");
+                }
                 String answer = ask(summary, true, summary);
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
                 if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), BuddyService.selfApproved(answer));
@@ -810,7 +824,16 @@ final class Tools {
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if ((Prefs.phoneShellAsk(svc) || remote) && !Guard.takeApproval(false, cmd)) {
+        boolean autoShell = !remote && Guard.autopilot(svc) && Guard.autopilotText(cmd)
+                && !cmd.contains("rm -rf") && !cmd.contains("pm uninstall") && !cmd.contains("pm clear") && !cmd.contains("reboot");
+        if (autoShell) {
+            final String noteText = svc.getString(R.string.autopilot_auto_note, ChatHub.clip(cmd, 80));
+            svc.runOnMain(() -> {
+                ChatHub hub = ChatHub.get(svc);
+                Sessions.Session s = hub.sessions.find(chat);
+                if (s != null) hub.note(s, Bubble.Kind.STEP, noteText);
+            });
+        } else if ((Prefs.phoneShellAsk(svc) || remote) && !Guard.takeApproval(false, cmd)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -1010,6 +1033,9 @@ final class Tools {
         String m = Guard.mode(svc, pkg, null);
         // nor a helper: it only looks things up, so nothing it does is waved through; nor a chat set to "Always ask"
         String chat = McpServer.CALLER_CHAT.get();
+        if (!ruleRun() && Guard.autopilot(svc) && Guard.allowable(svc, pkg) && "smart".equals(m)) {
+            return "hard"; // Autopilot skips slow Smart reviewer while keeping Hard guard on payment/delete/password buttons
+        }
         return "trust".equals(m) && (ruleRun() || Helpers.is(svc, chat)
                 || "strict".equals(ChatHub.get(svc).approvalsFor(chat))) ? "hard" : m;
     }

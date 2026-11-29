@@ -160,8 +160,18 @@ final class PhoneTools {
     // ------------------------------------------------------------- clipboard
 
     private String clipboardRead() throws Exception {
-        String answer = svc.askConfirm(svc.getString(R.string.tools_card_clipboard), false);
-        if (!answer.startsWith("APPROVED")) return "Not read. " + answer;
+        if (Guard.autopilot(svc)) {
+            final String chatId = McpServer.CALLER_CHAT.get();
+            final String noteText = svc.getString(R.string.autopilot_auto_note, svc.getString(R.string.tools_card_clipboard));
+            svc.runOnMain(() -> {
+                ChatHub hub = ChatHub.get(svc);
+                Sessions.Session s = hub.sessions.find(chatId);
+                if (s != null) hub.note(s, Bubble.Kind.STEP, noteText);
+            });
+        } else {
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_clipboard), false);
+            if (!answer.startsWith("APPROVED")) return "Not read. " + answer;
+        }
         // Android lets only the app in front read the clipboard: a see-through screen of Buddy's reads it and closes
         Object r = PhoneToolActivity.run(svc, PhoneToolActivity.CLIPBOARD, null, 10);
         if (r == null) return "Couldn't read the clipboard (Buddy couldn't come to the front). Ask the user to paste it.";

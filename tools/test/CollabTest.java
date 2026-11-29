@@ -20,6 +20,10 @@ public final class CollabTest {
         assertEq("brain", "agy", cfg.roles.get(CollabCore.ROLE_BRAIN).agent);
         assertEq("hand", "codex", cfg.roles.get(CollabCore.ROLE_HAND).agent);
         assertEq("reviewer", "agy", cfg.roles.get(CollabCore.ROLE_REVIEWER).agent);
+        assertEq("fast role", "agy", cfg.roles.get(CollabCore.ROLE_FAST).agent);
+        assertEq("tier fast", "agy", cfg.tiers.get(CollabCore.TIER_FAST).agent);
+        assertEq("tier standard", "codex", cfg.tiers.get(CollabCore.TIER_STANDARD).agent);
+        assertEq("tier deep", "agy", cfg.tiers.get(CollabCore.TIER_DEEP).agent);
         assertTrue("allowed agy", cfg.allowedAgents.contains("agy"));
         assertTrue("allowed codex", cfg.allowedAgents.contains("codex"));
 
@@ -40,16 +44,20 @@ public final class CollabTest {
         assertTrue("board truncated within limit", board.length() <= 260);
 
         String p1 = CollabCore.buildCoordinatorPrompt(
-                CollabCore.MODE_BRAIN_HAND, cfg, Arrays.asList("agy", "codex"), 2, true, false, true, "agy");
+                CollabCore.MODE_BRAIN_HAND, cfg, Arrays.asList("agy", "codex"), 2, true, false, true, "agy", true, true);
         assertTrue("brain_hand prompt mentions mode", p1.contains("mode: brain_hand"));
+        assertTrue("brain_hand prompt mentions Auto-Review ON", p1.contains("Auto-Review ON"));
+        assertTrue("brain_hand prompt mentions difficulty tiers", p1.contains("Difficulty tiers"));
+        assertTrue("brain_hand prompt mentions fast role", p1.contains("- fast:"));
         assertTrue("brain_hand prompt mentions team_ask", p1.contains("team_ask"));
         assertTrue("brain_hand prompt mentions read-only", p1.contains("isolated sub-agent folders"));
 
         String p2 = CollabCore.buildCoordinatorPrompt(
-                CollabCore.MODE_ROUNDTABLE, cfg, Arrays.asList("agy", "codex"), 3, true, true, true, "codex");
+                CollabCore.MODE_ROUNDTABLE, cfg, Arrays.asList("agy", "codex"), 3, true, true, true, "codex", false, false);
         assertTrue("roundtable prompt mentions mode", p2.contains("mode: roundtable"));
         assertTrue("roundtable prompt mentions team_discuss", p2.contains("team_discuss"));
         assertTrue("roundtable prompt mentions 3 rounds", p2.contains("3 round(s)"));
+        assertTrue("roundtable prompt omits tiers when disabled", !p2.contains("Difficulty tiers"));
 
         String p3 = CollabCore.buildCoordinatorPrompt(
                 CollabCore.MODE_AUTO, cfg, Arrays.asList("agy", "codex"), 2, false, false, false, "agy");

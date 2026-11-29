@@ -35,6 +35,36 @@ final class Usage {
         return e == null ? "" : e;
     }
 
+    private static boolean emailMatches(SharedPreferences p, String agent) {
+        String cur = acctEmail(agent);
+        String saved = p.getString("email", "");
+        return cur.isEmpty() || saved.isEmpty() || cur.equals(saved);
+    }
+
+    /** Persist Codex 5h & weekly rate-limit snapshots read from local Codex rollout logs. */
+    static void updateCodexFromLog(Context c, double used5h, long reset5hMs,
+                                   double usedWeek, long resetWeekMs, String planType) {
+        if (c == null || (used5h < 0 && usedWeek < 0)) return;
+        SharedPreferences.Editor e = sp(c, "codex").edit()
+                .putString("email", acctEmail("codex"))
+                .putLong("at", System.currentTimeMillis());
+        if (used5h >= 0) {
+            e.putInt(FIVE, (int) Math.round(used5h)).putLong(FIVE + "_reset", reset5hMs);
+        }
+        if (usedWeek >= 0) {
+            e.putInt(WEEK, (int) Math.round(usedWeek)).putLong(WEEK + "_reset", resetWeekMs);
+        }
+        if (planType != null && !planType.isEmpty()) {
+            e.putString("plan_type", planType);
+        }
+        e.apply();
+    }
+
+    static String planType(Context c, String agent) {
+        if (c == null || agent == null) return "";
+        return sp(c, agent).getString("plan_type", "");
+    }
+
     /** The agents that report their plan's limits (the others' tools don't say). */
     static boolean reports(String agent) {
         return "claude".equals(agent) || "codex".equals(agent) || "agy".equals(agent);
@@ -170,7 +200,7 @@ final class Usage {
     static String padBadge(Context c, String agent) {
         if (!reports(agent)) return null;
         SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) {
+        if (!p.contains("at") || !emailMatches(p, agent)) {
             return "agy".equals(agent) ? "额度 ↻" : null;
         }
         if ("agy".equals(agent)) {
@@ -204,7 +234,7 @@ final class Usage {
     static String detailText(Context c, String agent) {
         if (!reports(agent)) return null;
         SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return "正在获取最新额度…";
+        if (!p.contains("at") || !emailMatches(p, agent)) return "正在获取最新额度…";
         if ("agy".equals(agent)) {
             int g5 = p.getInt("gemini_5h", -1), gw = p.getInt("gemini_week", -1);
             int c5 = p.getInt("claude_5h", -1), cw = p.getInt("claude_week", -1);
@@ -235,7 +265,7 @@ final class Usage {
         java.util.List<String[]> out = new java.util.ArrayList<>();
         if (!reports(agent)) return out;
         SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return out;
+        if (!p.contains("at") || !emailMatches(p, agent)) return out;
         if ("agy".equals(agent)) {
             addBar(c, out, "Gemini 模型", "5 小时剩余", p.getInt("gemini_5h", -1), p.getLong("gemini_5h_reset", 0));
             addBar(c, out, "Gemini 模型", "一周剩余", p.getInt("gemini_week", -1), p.getLong("gemini_week_reset", 0));
@@ -243,12 +273,14 @@ final class Usage {
             addBar(c, out, "Claude / GPT", "一周剩余", p.getInt("claude_week", -1), p.getLong("claude_week_reset", 0));
             return out;
         }
-        String grp = "claude".equals(agent) ? "Claude 套餐" : "Codex 套餐";
+        String plan = p.getString("plan_type", "");
+        String grp = "claude".equals(agent) ? "Claude 套餐"
+                : ("codex".equals(agent) && !plan.isEmpty() ? ("Codex · " + Character.toUpperCase(plan.charAt(0)) + plan.substring(1)) : "Codex 套餐");
         long now = System.currentTimeMillis();
-        if (p.contains(FIVE) && p.getLong(FIVE + "_reset", 0) >= now) {
+        if (p.contains(FIVE) && (p.getLong(FIVE + "_reset", 0) == 0 || p.getLong(FIVE + "_reset", 0) >= now)) {
             addBar(c, out, grp, "5 小时剩余", Math.max(0, 100 - p.getInt(FIVE, 0)), p.getLong(FIVE + "_reset", 0));
         }
-        if (p.contains(WEEK) && p.getLong(WEEK + "_reset", 0) >= now) {
+        if (p.contains(WEEK) && (p.getLong(WEEK + "_reset", 0) == 0 || p.getLong(WEEK + "_reset", 0) >= now)) {
             addBar(c, out, grp, "一周剩余", Math.max(0, 100 - p.getInt(WEEK, 0)), p.getLong(WEEK + "_reset", 0));
         }
         return out;
@@ -274,7 +306,7 @@ final class Usage {
     static int peak(Context c, String agent) {
         if (!reports(agent)) return -1;
         SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return -1;
+        if (!p.contains("at") || !emailMatches(p, agent)) return -1;
         int max = -1;
         for (String w : new String[]{FIVE, WEEK}) {
             if (p.contains(w) && p.getLong(w + "_reset", 0) >= System.currentTimeMillis()) max = Math.max(max, p.getInt(w, 0));
@@ -285,7 +317,7 @@ final class Usage {
     private static String text(Context c, String agent, boolean brief) {
         if (!reports(agent)) return null;
         SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !acctEmail(agent).equals(p.getString("email", ""))) return null;
+        if (!p.contains("at") || !emailMatches(p, agent)) return null;
         if ("agy".equals(agent) && brief) {
             String b = padBadge(c, agent);
             if (b != null && !"额度 ↻".equals(b)) return b;

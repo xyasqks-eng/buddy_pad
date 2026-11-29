@@ -3281,4 +3281,37 @@
     <string name="collab_new_chat_info">Off by default to save quota; turn on when you want models to team up.</string>
     <string name="collab_panel_title">Team collaboration (%1$d)</string>
     <string name="collab_clear_board">Clear</string>
+
+    <string name="collab_role_fast">Fast (Scout / Quick)</string>
+    <string name="collab_role_fast_desc">Handles quick lookups, file skimming, summaries, and light tasks at low cost.</string>
+    <string name="collab_tiers_title">Difficulty-tier routing</string>
+    <string name="collab_tier_routing_switch">Route subtasks by difficulty tier</string>
+    <string name="collab_tier_routing_info">Let the coordinator pick Fast, Standard, or Deep models automatically by task difficulty.</string>
+    <string name="collab_tier_fast">Fast tier (Simple / Quick)</string>
+    <string name="collab_tier_fast_desc">Quick queries, long-file skimming, formatting, low quota cost.</string>
+    <string name="collab_tier_standard">Standard tier (Daily main)</string>
+    <string name="collab_tier_standard_desc">Everyday coding, plotting, debugging, and standard analysis.</string>
+    <string name="collab_tier_deep">Deep tier (Hard / Critical)</string>
+    <string name="collab_tier_deep_desc">Hard math/architecture, tough bugs, and deep multi-step reasoning.</string>
+    <string name="collab_auto_review_switch">Auto-review after Hand finishes</string>
+    <string name="collab_auto_review_info">In Brain + Hand mode, pass Hand’s output through Reviewer before finalizing.</string>
+    <string name="collab_auto_review_short">Auto-review Hand output with Reviewer</string>
+
+    <string name="bubble_filter_all">All</string>
+    <string name="bubble_filter_running">Thinking</string>
+    <string name="bubble_filter_pinned">Pinned</string>
+    <string name="bubble_quick_new_btn">+ New</string>
+    <string name="bubble_search_chats_hint">Search chats…</string>
+    <string name="bubble_no_matching_chats">No matching chats</string>
+
+    <string name="usage_agent_all">All</string>
+    <string name="usage_all_agents_title">All Agents</string>
+    <string name="usage_local_stats_prefix">Local session stats · </string>
+    <string name="usage_quota_all_title">Live Quota Overview</string>
+    <string name="usage_quota_live_suffix">Live Quota</string>
+
+    <string name="chat_approvals_autopilot">🚀 Autopilot</string>
+    <string name="chat_approvals_autopilot_info">Runs tasks end-to-end without routine cards or Smart reviewer pauses. Still asks before payments, banking apps, passwords/OTPs, and destructive actions.</string>
+    <string name="setup_default_approvals">Default approvals for new chats</string>
+    <string name="autopilot_auto_note">🚀 Autopilot approved: %1$s</string>
 </resources>

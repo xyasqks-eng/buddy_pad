@@ -2979,4 +2979,37 @@
     <string name="collab_new_chat_info">默认关闭以节省额度，需要模型配合时可手动打开。</string>
     <string name="collab_panel_title">模型协作记录（%1$d）</string>
     <string name="collab_clear_board">清空</string>
+
+    <string name="collab_role_fast">速办（轻量 / 快查）</string>
+    <string name="collab_role_fast_desc">负责快速查资料、长文件初筛、总结和轻量脚本，速度快且省主力额度。</string>
+    <string name="collab_tiers_title">按难度分级路由</string>
+    <string name="collab_tier_routing_switch">启用按难度三档分配模型</string>
+    <string name="collab_tier_routing_info">主模型调用队友时可按简单 / 标准 / 困难自动派给对应能力的模型。</string>
+    <string name="collab_tier_fast">简单档（速查 / 轻量）</string>
+    <string name="collab_tier_fast_desc">简单查询、摘要、长文本初筛，优先速度和低额度消耗。</string>
+    <string name="collab_tier_standard">标准档（日常主力）</string>
+    <string name="collab_tier_standard_desc">日常写代码、画图、常规排错和中等难度推理。</string>
+    <string name="collab_tier_deep">困难档（攻坚 / 复杂）</string>
+    <string name="collab_tier_deep_desc">硬核架构、高难数学/自控推导、疑难 Bug 和深度复核。</string>
+    <string name="collab_auto_review_switch">手完成后自动过一遍审查员</string>
+    <string name="collab_auto_review_info">在「大脑+手」模式下，手交活后自动请独立审查员验一遍再汇总。</string>
+    <string name="collab_auto_review_short">手完成后自动让审查员复核</string>
+
+    <string name="bubble_filter_all">全部</string>
+    <string name="bubble_filter_running">思考中</string>
+    <string name="bubble_filter_pinned">置顶</string>
+    <string name="bubble_quick_new_btn">+ 新建</string>
+    <string name="bubble_search_chats_hint">搜索对话或近期消息…</string>
+    <string name="bubble_no_matching_chats">没有匹配的对话</string>
+
+    <string name="usage_agent_all">全部</string>
+    <string name="usage_all_agents_title">全部模型汇总</string>
+    <string name="usage_local_stats_prefix">本地会话统计 · </string>
+    <string name="usage_quota_all_title">实时额度总览</string>
+    <string name="usage_quota_live_suffix">实时额度</string>
+
+    <string name="chat_approvals_autopilot">🚀 自动执行</string>
+    <string name="chat_approvals_autopilot_info">免除常规确认弹窗与 Smart 逐次拦路，一口气自动完成任务；仍坚守支付、银行、密码/验证码与高危删除红线。</string>
+    <string name="setup_default_approvals">新对话默认审批模式</string>
+    <string name="autopilot_auto_note">🚀 自动执行已放行：%1$s</string>
 </resources>

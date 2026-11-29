@@ -418,6 +418,9 @@ final class ChatHub {
                     : R.string.hub_accessibility_off);
         }
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
+        if (prompt == null && !rule && ses.parent.isEmpty() && !ses.sideChat && "autopilot".equals(ses.approvals)) {
+            forAgent = "[AUTOPILOT_MODE] The user manually enabled Autopilot mode for this chat: execute routine tasks and multi-step workflows autonomously end-to-end without pausing to ask for routine confirmations (Buddy still enforces hard safety checks for payments, passwords/OTPs, and destructive actions).\n\n" + forAgent;
+        }
         if (prompt == null && !rule && Collab.activeFor(app, ses)) {
             forAgent = Collab.buildCoordinatorPrompt(app, ses) + "\n\n---\n\n" + forAgent;
         }

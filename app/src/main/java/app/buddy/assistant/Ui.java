@@ -429,9 +429,10 @@ final class Ui {
         return l;
     }
 
-    /** The choice's short name: Ask, Routine allowed, Always ask. */
+    /** The choice's short name: Ask, Routine allowed, Autopilot, Always ask. */
     static String approvalsName(Context c, String choice) {
         return c.getString("routine".equals(choice) ? R.string.chat_approvals_routine
+                : "autopilot".equals(choice) ? R.string.chat_approvals_autopilot
                 : "strict".equals(choice) ? R.string.chat_approvals_strict : R.string.chat_approvals_ask);
     }
 

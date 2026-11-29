@@ -19,6 +19,11 @@ final class CollabCore {
     static final String ROLE_BRAIN = "brain";
     static final String ROLE_HAND = "hand";
     static final String ROLE_REVIEWER = "reviewer";
+    static final String ROLE_FAST = "fast";
+
+    static final String TIER_FAST = "fast";
+    static final String TIER_STANDARD = "standard";
+    static final String TIER_DEEP = "deep";
 
     static final int MAX_LOG_ENTRIES = 60;
     static final int MAX_ENTRY_CHARS = 4000;
@@ -45,6 +50,7 @@ final class CollabCore {
     static class Config {
         final Set<String> allowedAgents = new LinkedHashSet<>();
         final Map<String, RoleSpec> roles = new LinkedHashMap<>();
+        final Map<String, RoleSpec> tiers = new LinkedHashMap<>();
     }
 
     static class Entry {
@@ -84,10 +90,23 @@ final class CollabCore {
         if (ROLE_REVIEWER.equals(role)) {
             return "Code review, bug hunting, verifying derivations, and challenging assumptions";
         }
+        if (ROLE_FAST.equals(role)) {
+            return "Quick lookup, long-file skimming, formatting, light scripts, and simple verification";
+        }
         return "Architecture, planning, math/reasoning, multimodal analysis, and synthesis";
     }
 
-    /** Smart default role mapping given signed-in agents (prefers agy=Brain/Reviewer, codex=Hand). */
+    static String defaultTierSpecialty(String tier) {
+        if (TIER_DEEP.equals(tier)) {
+            return "Hard math/architecture, tough bugs, deep multi-step reasoning";
+        }
+        if (TIER_STANDARD.equals(tier)) {
+            return "Everyday coding, plotting, debugging, standard reasoning";
+        }
+        return "Simple lookups, summaries, quick checks, low cost";
+    }
+
+    /** Smart default role & tier mapping given signed-in agents. */
     static Config defaultConfig(List<String> signedInAgents) {
         Config c = new Config();
         List<String> pool = new ArrayList<>();
@@ -109,10 +128,16 @@ final class CollabCore {
                 : (pool.size() > 1 ? firstOther(pool, brain) : brain));
         String reviewer = !brain.equals(hand) ? brain
                 : (pool.size() > 1 ? firstOther(pool, hand) : hand);
+        String fast = pool.contains("agy") ? "agy" : pool.get(0);
 
         c.roles.put(ROLE_BRAIN, new RoleSpec(ROLE_BRAIN, brain, "", "", defaultSpecialty(ROLE_BRAIN)));
         c.roles.put(ROLE_HAND, new RoleSpec(ROLE_HAND, hand, "", "", defaultSpecialty(ROLE_HAND)));
         c.roles.put(ROLE_REVIEWER, new RoleSpec(ROLE_REVIEWER, reviewer, "", "", defaultSpecialty(ROLE_REVIEWER)));
+        c.roles.put(ROLE_FAST, new RoleSpec(ROLE_FAST, fast, "", "", defaultSpecialty(ROLE_FAST)));
+
+        c.tiers.put(TIER_FAST, new RoleSpec(TIER_FAST, fast, "", "low", defaultTierSpecialty(TIER_FAST)));
+        c.tiers.put(TIER_STANDARD, new RoleSpec(TIER_STANDARD, hand, "", "medium", defaultTierSpecialty(TIER_STANDARD)));
+        c.tiers.put(TIER_DEEP, new RoleSpec(TIER_DEEP, brain, "", "high", defaultTierSpecialty(TIER_DEEP)));
         return c;
     }
 
@@ -154,9 +179,22 @@ final class CollabCore {
         if (ROLE_BRAIN.equals(role)) return "Brain";
         if (ROLE_HAND.equals(role)) return "Hand";
         if (ROLE_REVIEWER.equals(role)) return "Reviewer";
+        if (ROLE_FAST.equals(role)) return "Fast";
         if ("coordinator".equals(role)) return "Coordinator";
         if ("topic".equals(role)) return "Topic";
         return role == null || role.isEmpty() ? "Teammate" : role;
+    }
+
+    static String tierTag(String tier) {
+        if (TIER_DEEP.equals(tier)) return "Deep";
+        if (TIER_STANDARD.equals(tier)) return "Standard";
+        return "Fast";
+    }
+
+    static String tierEmoji(String tier) {
+        if (TIER_DEEP.equals(tier)) return "🔴";
+        if (TIER_STANDARD.equals(tier)) return "🟡";
+        return "🟢";
     }
 
     static String agentLabel(String agent) {
@@ -174,6 +212,7 @@ final class CollabCore {
         if (ROLE_BRAIN.equals(role)) return "🧠";
         if (ROLE_HAND.equals(role)) return "🛠️";
         if (ROLE_REVIEWER.equals(role)) return "🔍";
+        if (ROLE_FAST.equals(role)) return "⚡";
         if ("coordinator".equals(role)) return "📋";
         return "🤖";
     }
@@ -181,6 +220,14 @@ final class CollabCore {
     static String buildCoordinatorPrompt(String mode, Config cfg, List<String> signedInAgents,
                                          int maxRounds, boolean discussOn, boolean writeProject,
                                          boolean devOn, String activeAgent) {
+        return buildCoordinatorPrompt(mode, cfg, signedInAgents, maxRounds, discussOn, writeProject,
+                devOn, activeAgent, true, false);
+    }
+
+    static String buildCoordinatorPrompt(String mode, Config cfg, List<String> signedInAgents,
+                                         int maxRounds, boolean discussOn, boolean writeProject,
+                                         boolean devOn, String activeAgent,
+                                         boolean tierRouting, boolean autoReview) {
         String m = normalizeMode(mode);
         StringBuilder sb = new StringBuilder();
         sb.append("[TEAM_COLLAB]\n");
@@ -189,7 +236,7 @@ final class CollabCore {
         sb.append("Team roles & specialties:\n");
         Set<String> avail = new LinkedHashSet<>();
         if (signedInAgents != null) avail.addAll(signedInAgents);
-        for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER)) {
+        for (String role : Arrays.asList(ROLE_BRAIN, ROLE_HAND, ROLE_REVIEWER, ROLE_FAST)) {
             RoleSpec rs = cfg == null ? null : cfg.roles.get(role);
             if (rs == null) continue;
             boolean ok = avail.contains(rs.agent) && cfg.allowedAgents.contains(rs.agent);
@@ -201,6 +248,20 @@ final class CollabCore {
                     .append(" — ").append(rs.specialty.isEmpty() ? defaultSpecialty(role) : rs.specialty)
                     .append('\n');
         }
+        if (tierRouting && cfg != null && !cfg.tiers.isEmpty()) {
+            sb.append("Difficulty tiers (pass tier=\"fast\"|\"standard\"|\"deep\" to team_ask to route by complexity):\n");
+            for (String tk : Arrays.asList(TIER_FAST, TIER_STANDARD, TIER_DEEP)) {
+                RoleSpec ts = cfg.tiers.get(tk);
+                if (ts == null) continue;
+                boolean ok = avail.contains(ts.agent) && cfg.allowedAgents.contains(ts.agent);
+                sb.append("- ").append(tk).append(": agent=").append(ts.agent)
+                        .append(ts.model.isEmpty() ? "" : ", model=" + ts.model)
+                        .append(ts.effort.isEmpty() ? "" : ", effort=" + ts.effort)
+                        .append(ok ? "" : " [unavailable/disabled]")
+                        .append(" — ").append(ts.specialty.isEmpty() ? defaultTierSpecialty(tk) : ts.specialty)
+                        .append('\n');
+            }
+        }
         sb.append("Enabled teammate agents: ");
         List<String> enabled = new ArrayList<>();
         if (cfg != null) {
@@ -208,7 +269,7 @@ final class CollabCore {
         }
         sb.append(enabled.isEmpty() ? "(none)" : joinComma(enabled)).append(".\n");
         sb.append("Tools:\n");
-        sb.append("- team_ask(role?, agent?, task, name?, continue_session?, share_board?): Delegate a task or follow-up to a teammate (keeps their conversation memory across turns when continue_session=true).\n");
+        sb.append("- team_ask(role?, tier?, agent?, task, name?, continue_session?, share_board?): Delegate a task or follow-up to a teammate role/tier/agent (keeps conversation memory when continue_session=true).\n");
         if (discussOn) {
             sb.append("- team_discuss(topic, context?, participants?, rounds?): Have multiple models discuss and critique each other across up to ")
                     .append(clampRounds(maxRounds)).append(" round(s) on the shared board.\n");
@@ -223,13 +284,17 @@ final class CollabCore {
         }
         sb.append("Workflow rules:\n");
         if (MODE_BRAIN_HAND.equals(m)) {
-            sb.append("- Mode brain_hand: For non-trivial tasks, plan the architecture/steps first, send implementation/debugging to `hand` via team_ask, inspect the result (and optionally ask `reviewer` or follow up with `hand` to fix issues), then synthesize the final answer.\n");
+            if (autoReview) {
+                sb.append("- Mode brain_hand (Auto-Review ON): Plan architecture/steps first, delegate implementation to `hand`, then pass Hand's result to `reviewer` for independent verification (and follow up with `hand` if issues are found) before synthesizing your final answer.\n");
+            } else {
+                sb.append("- Mode brain_hand: For non-trivial tasks, plan the architecture/steps first, send implementation/debugging to `hand` via team_ask (or `fast` / tier=\"fast\" for quick subtasks), inspect the result (and optionally ask `reviewer` or follow up with `hand` to fix issues), then synthesize the final answer.\n");
+            }
         } else if (MODE_ROUNDTABLE.equals(m)) {
             sb.append("- Mode roundtable: For substantive problems, call team_discuss")
                     .append(discussOn ? "" : " (or team_ask each teammate)")
                     .append(" so participating models independently analyze and critique each other's reasoning, then synthesize consensus, key disagreements, and your recommended solution.\n");
         } else {
-            sb.append("- Mode auto: Choose freely whether to invoke `hand`, `reviewer`, `brain`, or team_discuss based on the task.\n");
+            sb.append("- Mode auto: Choose freely whether to invoke `hand`, `reviewer`, `fast`, `brain`, difficulty tiers, or team_discuss based on the task.\n");
         }
         sb.append("- Guardrail: For simple greetings or trivial one-line questions, answer directly without calling teammates.");
         return sb.toString();

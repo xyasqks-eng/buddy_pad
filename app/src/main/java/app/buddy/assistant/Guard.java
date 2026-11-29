@@ -551,6 +551,26 @@ final class Guard {
     private static final Pattern NEVER_WORDS = Pattern.compile(
             "(?iu)(?<![\\p{L}])(install\\w*|passwords?|passcode|pin|otp|codes?|security|permissions?|bank\\w*|cards?|iban|money)(?![\\p{L}])|[€$£¥₹]");
 
+    /** High-risk financial / destructive keywords that Autopilot mode NEVER auto-approves. */
+    private static final Pattern AUTOPILOT_BLOCK_WORDS = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(pay|pay now|payment|buy|buy now|purchase|order|place order|checkout|transfer|donate|"
+                    + "delete|remove|erase|uninstall|factory reset|wipe|format)(?![\\p{L}])|"
+                    + "(支付|付款|立即支付|立即付款|购买|立即购买|下单|提交订单|转账|删除|移除|卸载|恢复出厂|格式化|清空数据)");
+
+    static boolean autopilot(android.content.Context c) {
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat == null || Triggers.ruleRun(chat) || Helpers.is(c, chat) || McpServer.CALLER_REMOTE.get() != null) {
+            return false;
+        }
+        return "autopilot".equals(ChatHub.get(c).approvalsFor(chat));
+    }
+
+    static boolean autopilotText(String s) {
+        if (s == null || s.trim().isEmpty()) return false;
+        if (NEVER_WORDS.matcher(s).find()) return false;
+        return !AUTOPILOT_BLOCK_WORDS.matcher(s).find();
+    }
+
     /**
      * Can this app go on a chat's "Allowed without asking"? Not payment, bank or crypto apps (see moneyApp), nor
      * Settings, permission screens, app stores or installers: those approvals are always the user's.
@@ -580,7 +600,7 @@ final class Guard {
         ChatHub hub = ChatHub.get(c);
         String choice = hub.approvalsFor(chat);
         if ("strict".equals(choice)) return false; // "Always ask" is over the chat's own list of allowed apps too
-        return (!listedOnly && "routine".equals(choice)) || hub.allowedFor(chat).contains(pkg);
+        return (!listedOnly && ("routine".equals(choice) || "autopilot".equals(choice))) || hub.allowedFor(chat).contains(pkg);
     }
 
     /** Does this text (a confirm's) speak of sending: a send word at the start of one of its words? */

@@ -149,12 +149,12 @@ public class CollabActivity extends Screen {
         body.addView(rolesTitle, full());
 
         LinearLayout rolesCard = cardLayout();
-        String[] roleKeys = {Collab.ROLE_BRAIN, Collab.ROLE_HAND, Collab.ROLE_REVIEWER};
+        String[] roleKeys = {Collab.ROLE_BRAIN, Collab.ROLE_HAND, Collab.ROLE_REVIEWER, Collab.ROLE_FAST};
         for (int i = 0; i < roleKeys.length; i++) {
             final String rk = roleKeys[i];
             if (i > 0) rolesCard.addView(divider(), lineParams());
             final Collab.RoleSpec rs = cfg.roles.get(rk);
-            rolesCard.addView(roleRow(rk, rs, cfg, ready), full());
+            rolesCard.addView(specRow(false, rk, rs, cfg, ready), full());
         }
         rolesCard.addView(divider(), lineParams());
         LinearLayout resetRow = row(this);
@@ -174,6 +174,34 @@ public class CollabActivity extends Screen {
         rolesCard.addView(resetRow, full());
         body.addView(rolesCard, full());
 
+        // ---- Difficulty-tier routing
+        TextView tierTitle = sectionLabel(this, getString(R.string.collab_tiers_title));
+        tierTitle.setPaddingRelative(0, dp(this, 18), 0, dp(this, 8));
+        body.addView(tierTitle, full());
+
+        LinearLayout tierCard = cardLayout();
+        LinearLayout tierTop = column(this);
+        tierTop.setPaddingRelative(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 8));
+        tierTop.addView(switchRow(this,
+                getString(R.string.collab_tier_routing_switch),
+                getString(R.string.collab_tier_routing_info),
+                Prefs.collabTierRouting(this),
+                on -> {
+                    Prefs.setCollabTierRouting(this, on);
+                    render();
+                }), full());
+        tierCard.addView(tierTop, full());
+
+        if (Prefs.collabTierRouting(this)) {
+            String[] tierKeys = {Collab.TIER_FAST, Collab.TIER_STANDARD, Collab.TIER_DEEP};
+            for (String tk : tierKeys) {
+                tierCard.addView(divider(), lineParams());
+                final Collab.RoleSpec ts = cfg.tiers.get(tk);
+                tierCard.addView(specRow(true, tk, ts, cfg, ready), full());
+            }
+        }
+        body.addView(tierCard, full());
+
         // ---- Inter-model communication & Safety
         TextView commTitle = sectionLabel(this, getString(R.string.collab_comm_title));
         commTitle.setPaddingRelative(0, dp(this, 18), 0, dp(this, 8));
@@ -181,6 +209,21 @@ public class CollabActivity extends Screen {
 
         LinearLayout commCard = cardLayout();
         commCard.setPaddingRelative(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 14));
+        commCard.addView(switchRow(this,
+                getString(R.string.collab_auto_review_switch),
+                getString(R.string.collab_auto_review_info),
+                Prefs.collabAutoReview(this),
+                on -> {
+                    Prefs.setCollabAutoReview(this, on);
+                    render();
+                }), full());
+
+        View d0 = divider();
+        LinearLayout.LayoutParams d0p = lineParams();
+        d0p.topMargin = dp(this, 4);
+        d0p.bottomMargin = dp(this, 4);
+        commCard.addView(d0, d0p);
+
         commCard.addView(switchRow(this,
                 getString(R.string.collab_discuss_switch),
                 getString(R.string.collab_discuss_info),
@@ -257,15 +300,17 @@ public class CollabActivity extends Screen {
         return p;
     }
 
-    private View roleRow(final String roleKey, final Collab.RoleSpec rs, final Collab.Config cfg, final List<String> ready) {
+    private View specRow(final boolean isTier, final String key, final Collab.RoleSpec rs,
+                         final Collab.Config cfg, final List<String> ready) {
         LinearLayout r = row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPaddingRelative(dp(this, 16), dp(this, 12), dp(this, 14), dp(this, 12));
         r.setBackgroundResource(ripple(this, false));
 
         LinearLayout col = column(this);
-        String roleTitle = Collab.roleEmoji(roleKey) + " " + roleName(roleKey);
-        col.addView(title(this, roleTitle, 15));
+        String rowTitle = (isTier ? Collab.tierEmoji(key) + " " + tierName(key)
+                : Collab.roleEmoji(key) + " " + roleName(key));
+        col.addView(title(this, rowTitle, 15));
 
         String ag = rs == null ? "" : rs.agent;
         String mod = rs == null ? "" : rs.model;
@@ -281,27 +326,32 @@ public class CollabActivity extends Screen {
         sub.setPaddingRelative(0, dp(this, 2), 0, 0);
         col.addView(sub);
 
-        String specText = rs == null || rs.specialty.isEmpty() ? Collab.defaultSpecialty(roleKey) : rs.specialty;
+        String fallbackSpec = isTier ? Collab.defaultTierSpecialty(key) : Collab.defaultSpecialty(key);
+        String specText = rs == null || rs.specialty.isEmpty() ? fallbackSpec : rs.specialty;
         TextView specTv = text(this, specText, 12, MUTED);
         specTv.setPaddingRelative(0, dp(this, 2), 0, 0);
         col.addView(specTv);
 
         r.addView(col, weight1());
         r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
-        r.setOnClickListener(v -> editRoleSheet(roleKey));
+        r.setOnClickListener(v -> editSpecSheet(isTier, key));
         return r;
     }
 
-    private void editRoleSheet(final String roleKey) {
+    private void editSpecSheet(final boolean isTier, final String key) {
         final Collab.Config cfg = Collab.loadConfig(this);
-        final Collab.RoleSpec cur = cfg.roles.get(roleKey) != null
-                ? cfg.roles.get(roleKey).copy()
-                : new Collab.RoleSpec(roleKey, "agy", "", "", Collab.defaultSpecialty(roleKey));
+        final Collab.RoleSpec existing = isTier ? cfg.tiers.get(key) : cfg.roles.get(key);
+        final String fallbackSpec = isTier ? Collab.defaultTierSpecialty(key) : Collab.defaultSpecialty(key);
+        final Collab.RoleSpec cur = existing != null
+                ? existing.copy()
+                : new Collab.RoleSpec(key, "agy", "", "", fallbackSpec);
         final List<String> ready = Collab.signedInAgents(this);
 
         LinearLayout c = column(this);
-        c.addView(title(this, Collab.roleEmoji(roleKey) + " " + roleName(roleKey), 18));
-        TextView hint = text(this, roleDesc(roleKey), 13, MUTED);
+        String sheetTitle = isTier ? Collab.tierEmoji(key) + " " + tierName(key)
+                : Collab.roleEmoji(key) + " " + roleName(key);
+        c.addView(title(this, sheetTitle, 18));
+        TextView hint = text(this, isTier ? tierDesc(key) : roleDesc(key), 13, MUTED);
         hint.setPaddingRelative(0, dp(this, 4), 0, dp(this, 12));
         c.addView(hint, full());
 
@@ -415,8 +465,9 @@ public class CollabActivity extends Screen {
         sp.topMargin = dp(this, 14);
         save.setOnClickListener(v -> {
             String sText = specEt.getText().toString().trim();
-            cur.specialty = sText.isEmpty() ? Collab.defaultSpecialty(roleKey) : sText;
-            cfg.roles.put(roleKey, cur);
+            cur.specialty = sText.isEmpty() ? fallbackSpec : sText;
+            if (isTier) cfg.tiers.put(key, cur);
+            else cfg.roles.put(key, cur);
             Collab.saveConfig(this, cfg);
             d[0].dismiss();
             render();
@@ -454,13 +505,27 @@ public class CollabActivity extends Screen {
     private String roleName(String roleKey) {
         if (Collab.ROLE_HAND.equals(roleKey)) return getString(R.string.collab_role_hand);
         if (Collab.ROLE_REVIEWER.equals(roleKey)) return getString(R.string.collab_role_reviewer);
+        if (Collab.ROLE_FAST.equals(roleKey)) return getString(R.string.collab_role_fast);
         return getString(R.string.collab_role_brain);
     }
 
     private String roleDesc(String roleKey) {
         if (Collab.ROLE_HAND.equals(roleKey)) return getString(R.string.collab_role_hand_desc);
         if (Collab.ROLE_REVIEWER.equals(roleKey)) return getString(R.string.collab_role_reviewer_desc);
+        if (Collab.ROLE_FAST.equals(roleKey)) return getString(R.string.collab_role_fast_desc);
         return getString(R.string.collab_role_brain_desc);
+    }
+
+    private String tierName(String tierKey) {
+        if (Collab.TIER_DEEP.equals(tierKey)) return getString(R.string.collab_tier_deep);
+        if (Collab.TIER_STANDARD.equals(tierKey)) return getString(R.string.collab_tier_standard);
+        return getString(R.string.collab_tier_fast);
+    }
+
+    private String tierDesc(String tierKey) {
+        if (Collab.TIER_DEEP.equals(tierKey)) return getString(R.string.collab_tier_deep_desc);
+        if (Collab.TIER_STANDARD.equals(tierKey)) return getString(R.string.collab_tier_standard_desc);
+        return getString(R.string.collab_tier_fast_desc);
     }
 
     private String modeExplain(String mode) {

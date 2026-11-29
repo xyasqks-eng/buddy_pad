@@ -112,11 +112,15 @@ final class Bubble implements ChatHub.Listener {
     private WindowManager.LayoutParams answerLp;
     private boolean answerAttached, answerVisible = true, answerTranslucent;
     private int answerX = -1, answerY = -1;
-    private LinearLayout padBar, pendingStrip, quickRow;
+    private LinearLayout padBar, pendingStrip, quickRow, recentStrip;
+    private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
-    private TextView quotaBadge, answerToggleBtn;
-    private ImageButton alphaBtn, shotBtn;
+    private TextView quotaBadge, answerToggleBtn, padChatBtn;
+    private ImageButton alphaBtn, shotBtn, padNewChatBtn;
+    private int bubbleFilterMode; // 0: all, 1: running, 2: pinned
+    private String bubbleFilterQuery = "";
+    private String quotaAgent = "";
     private final java.util.List<String> pendingAttachments = new java.util.ArrayList<>();
     private final java.util.Map<String, OverlayDraft> overlayDrafts = new java.util.HashMap<>();
     private String draftChat;
@@ -439,6 +443,19 @@ final class Bubble implements ChatHub.Listener {
         llp.topMargin = dp(8);
         llp.leftMargin = llp.rightMargin = -dp(12);
         panel.addView(line, llp);
+
+        recentStrip = new LinearLayout(svc);
+        recentStrip.setOrientation(LinearLayout.HORIZONTAL);
+        recentStrip.setGravity(Gravity.CENTER_VERTICAL);
+        recentBar = new android.widget.HorizontalScrollView(svc);
+        recentBar.setHorizontalScrollBarEnabled(false);
+        recentBar.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        recentBar.setPaddingRelative(0, dp(6), 0, dp(2));
+        recentBar.addView(recentStrip);
+        recentBar.setVisibility(View.GONE);
+        panel.addView(recentBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
         // how this chat asks before the agent's actions, as on the chat screen; changed there (the user's own choice,
         // made on a sheet), so a tap opens the chat with that sheet
         approvals = Ui.approvalsLine(svc);
@@ -624,21 +641,44 @@ final class Bubble implements ChatHub.Listener {
         box.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
         box.setBackground(rounded(Ui.CARD, 18, Ui.OUTLINE, 1));
 
-        // Codex / Claude Code style minimal top meta line: quota + answer toggle + close (no bulky borders)
+        // Pad top meta bar: current chat switcher + quick new chat + quota + answer toggle + close
         padBar = new LinearLayout(svc);
         padBar.setGravity(Gravity.CENTER_VERTICAL);
-        padBar.setPaddingRelative(dp(4), 0, 0, dp(2));
+        padBar.setPaddingRelative(dp(4), 0, 0, dp(3));
+
+        padChatBtn = Ui.single(Ui.text(svc, "Buddy", 12, Ui.TEXT));
+        padChatBtn.setTypeface(Ui.sans(svc, 600));
+        padChatBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
+        padChatBtn.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
+        padChatBtn.setCompoundDrawablePadding(dp(2));
+        padChatBtn.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
+        padChatBtn.setOnClickListener(v -> openBubbleSessionSwitcher());
+        LinearLayout.LayoutParams pcbp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        pcbp.setMarginEnd(dp(4));
+        padBar.addView(padChatBtn, pcbp);
+
+        padNewChatBtn = Ui.iconButton(svc, R.drawable.ms_add, svc.getString(R.string.bubble_new_chat), Ui.MUTED);
+        padNewChatBtn.setFocusable(false);
+        padNewChatBtn.setFocusableInTouchMode(false);
+        padNewChatBtn.setOnClickListener(v -> quickNewBubbleChat());
+        padNewChatBtn.setOnLongClickListener(v -> {
+            if (!answerVisible && padMode()) setAnswerVisible(true);
+            showNewChat();
+            return true;
+        });
+        LinearLayout.LayoutParams pnp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        pnp.setMarginEnd(dp(4));
+        padBar.addView(padNewChatBtn, pnp);
+
         quotaBadge = Ui.single(Ui.monoText(svc, "", 11, Ui.TEXT));
         quotaBadge.setBackground(rounded(0x22FFFFFF, 8, 0, 0));
         quotaBadge.setPaddingRelative(dp(7), dp(2), dp(7), dp(2));
         quotaBadge.setOnClickListener(v -> showQuotaPanel());
-        FrameLayout quotaWrap = new FrameLayout(svc);
-        quotaWrap.addView(quotaBadge, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.START | Gravity.CENTER_VERTICAL));
-        LinearLayout.LayoutParams qwp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        qwp.setMarginEnd(dp(4));
-        padBar.addView(quotaWrap, qwp);
+        LinearLayout.LayoutParams qbp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        qbp.setMarginEnd(dp(4));
+        padBar.addView(quotaBadge, qbp);
+
         answerToggleBtn = Ui.single(Ui.text(svc, "对话 ▾", 11, Ui.MUTED));
         answerToggleBtn.setPaddingRelative(dp(6), dp(2), dp(6), dp(2));
         answerToggleBtn.setOnClickListener(v -> setAnswerVisible(!answerVisible));
@@ -2083,6 +2123,10 @@ final class Bubble implements ChatHub.Listener {
     private void updateQuotaBadge() {
         if (quotaBadge == null || sessions == null || sessions.current == null) return;
         String b = Usage.padBadge(svc, sessions.current.backend);
+        if (b == null && (Usage.reports(sessions.current.backend)
+                || SetupState.signedIn(svc, "agy") || SetupState.signedIn(svc, "codex"))) {
+            b = "额度 ↻";
+        }
         if (b == null) {
             quotaBadge.setVisibility(View.GONE);
         } else {
@@ -2688,10 +2732,22 @@ final class Bubble implements ChatHub.Listener {
 
     private void renderQuotaPanel() {
         final Sessions.Session ses = sessions.current;
+        if (quotaAgent.isEmpty()) {
+            quotaAgent = Usage.reports(ses.backend) ? ses.backend : "agy";
+        }
+        if ("codex".equals(quotaAgent) && Usage.bars(svc, "codex").isEmpty()) {
+            new Thread(() -> {
+                TokenStats.loadAll(svc);
+                root.post(() -> {
+                    updateQuotaBadge();
+                    if (pickingQuota && showingList) renderSessionList();
+                });
+            }, "codex-quota-sync").start();
+        }
         LinearLayout topBar = new LinearLayout(svc);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPaddingRelative(dp(6), dp(2), dp(6), dp(8));
-        boolean loading = "agy".equals(ses.backend) && Usage.isAgyRefreshing();
+        boolean loading = "agy".equals(quotaAgent) && Usage.isAgyRefreshing();
         TextView hint = Ui.text(svc, loading ? "正在同步最新额度…" : "剩余额度与重置时间", 12, Ui.MUTED);
         topBar.addView(hint, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
@@ -2700,10 +2756,20 @@ final class Bubble implements ChatHub.Listener {
         refreshBtn.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
         refreshBtn.setOnClickListener(v -> {
             refreshBtn.setText("刷新中…");
-            Usage.refreshAgyAsync(svc, () -> {
-                updateQuotaBadge();
-                if (pickingQuota && showingList) renderSessionList();
-            });
+            if ("agy".equals(quotaAgent)) {
+                Usage.refreshAgyAsync(svc, () -> {
+                    updateQuotaBadge();
+                    if (pickingQuota && showingList) renderSessionList();
+                });
+            } else {
+                new Thread(() -> {
+                    TokenStats.loadAll(svc);
+                    root.post(() -> {
+                        updateQuotaBadge();
+                        if (pickingQuota && showingList) renderSessionList();
+                    });
+                }, "quota-refresh").start();
+            }
         });
         topBar.addView(refreshBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -2713,13 +2779,40 @@ final class Bubble implements ChatHub.Listener {
         topBar.addView(doneBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         sessionList.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        java.util.List<String[]> rows = Usage.bars(svc, ses.backend);
+        // Agent tabs for Quota (Antigravity / Codex / Claude)
+        java.util.List<String> qAgents = new java.util.ArrayList<>();
+        for (String a : new String[]{"agy", "codex", "claude"}) {
+            if (SetupState.signedIn(svc, a) || !Usage.bars(svc, a).isEmpty()) qAgents.add(a);
+        }
+        if (qAgents.size() > 1) {
+            LinearLayout tabRow = new LinearLayout(svc);
+            tabRow.setOrientation(LinearLayout.HORIZONTAL);
+            tabRow.setPaddingRelative(dp(6), 0, dp(6), dp(8));
+            for (final String qa : qAgents) {
+                boolean active = qa.equals(quotaAgent);
+                TextView pill = Ui.single(Ui.text(svc, Account.nameOf(qa), 12, active ? Ui.ACCENT_TEXT : Ui.MUTED));
+                pill.setTypeface(Ui.sans(svc, active ? 600 : 400));
+                pill.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
+                pill.setBackground(rounded(active ? Ui.ACCENT_SOFT : Ui.CARD, 14, active ? Ui.ACCENT : Ui.OUTLINE, 1));
+                pill.setOnClickListener(v -> {
+                    quotaAgent = qa;
+                    renderSessionList();
+                });
+                LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                qlp.setMarginEnd(dp(6));
+                tabRow.addView(pill, qlp);
+            }
+            sessionList.addView(tabRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        java.util.List<String[]> rows = Usage.bars(svc, quotaAgent);
         if (rows.isEmpty()) {
             String emptyMsg;
-            if ("agy".equals(ses.backend)) {
+            if ("agy".equals(quotaAgent)) {
                 emptyMsg = loading ? "正在拉取反重力 5h / 周额度，请稍候…" : "暂未获取到额度数据，请点击右上角「刷新 ↻」重试";
             } else {
-                emptyMsg = "当前智能体暂无可读取的套餐额度";
+                emptyMsg = "暂无 " + Account.nameOf(quotaAgent) + " 额度记录（发送一条消息或点刷新同步）";
             }
             TextView empty = Ui.text(svc, emptyMsg, 13, Ui.MUTED);
             empty.setPaddingRelative(dp(10), dp(18), dp(10), dp(18));
@@ -2789,6 +2882,97 @@ final class Bubble implements ChatHub.Listener {
 
     // ------------------------------------------------------------ sessions
 
+    private void openBubbleSessionSwitcher() {
+        if (padMode() && !answerVisible) setAnswerVisible(true);
+        if (!showingList || picking || pickingModel || pickingQuota) {
+            dismissModelPopup();
+            showingList = true;
+            picking = false;
+            pickingModel = false;
+            pickingQuota = false;
+            hideKeyboard();
+            renderSessionList();
+            showListMode();
+            updateViewing();
+            updateHeader();
+        } else {
+            closePicker();
+        }
+    }
+
+    private void quickNewBubbleChat() {
+        dismissModelPopup();
+        String def = Prefs.backend(svc);
+        if (!SetupState.signedIn(svc, def)) {
+            for (Account acc : Account.ALL) {
+                if (SetupState.signedIn(svc, acc.agent)) {
+                    def = acc.agent;
+                    break;
+                }
+            }
+        }
+        hub.create(def, true, Prefs.devMode(svc));
+        showingList = false;
+        picking = false;
+        pickingModel = false;
+        pickingQuota = false;
+        renderCurrent();
+        updateHeader();
+    }
+
+    private void renderRecentStrip() {
+        if (recentBar == null || recentStrip == null) return;
+        if (showingList) {
+            recentBar.setVisibility(View.GONE);
+            return;
+        }
+        java.util.List<Sessions.Session> items = new java.util.ArrayList<>();
+        for (Sessions.Session s : sessions.all) {
+            if (!s.parent.isEmpty() || s.sideChat || s.archived) continue;
+            if (s.running || s == sessions.current) items.add(s);
+        }
+        for (Sessions.Session s : sessions.all) {
+            if (items.size() >= 6) break;
+            if (!s.parent.isEmpty() || s.sideChat || s.archived || items.contains(s)) continue;
+            items.add(s);
+        }
+        if (items.size() < 2) {
+            recentBar.setVisibility(View.GONE);
+            return;
+        }
+        recentStrip.removeAllViews();
+        recentBar.setVisibility(View.VISIBLE);
+        for (final Sessions.Session s : items) {
+            boolean cur = s == sessions.current;
+            LinearLayout pillBtn = new LinearLayout(svc);
+            pillBtn.setOrientation(LinearLayout.HORIZONTAL);
+            pillBtn.setGravity(Gravity.CENTER_VERTICAL);
+            pillBtn.setPaddingRelative(dp(9), dp(4), dp(9), dp(4));
+            pillBtn.setBackground(rounded(cur ? Ui.ACCENT_SOFT : Ui.CARD, 14, cur ? Ui.ACCENT : Ui.OUTLINE, 1));
+            if (s.running) {
+                View dot = Ui.dot(svc, Ui.ACCENT, 6);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+                dlp.setMarginEnd(dp(5));
+                pillBtn.addView(dot, dlp);
+            }
+            TextView tv = Ui.single(Ui.text(svc, s.label(), 11, cur ? Ui.ACCENT_TEXT : Ui.TEXT2));
+            tv.setTypeface(Ui.sans(svc, cur ? 600 : 400));
+            tv.setMaxWidth(dp(120));
+            pillBtn.addView(tv);
+            pillBtn.setOnClickListener(v -> {
+                if (s != sessions.current) {
+                    hub.select(s);
+                    renderCurrent();
+                    updateHeader();
+                }
+            });
+            LinearLayout.LayoutParams lpPill = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lpPill.setMarginEnd(dp(6));
+            recentStrip.addView(pillBtn, lpPill);
+        }
+    }
+
     private void toggleSessionList() {
         dismissModelPopup();
         showingList = !showingList || picking || pickingModel || pickingQuota;
@@ -2814,30 +2998,139 @@ final class Bubble implements ChatHub.Listener {
             renderNewChat();
             return;
         }
-        java.util.List<Sessions.Session> waiting = new java.util.ArrayList<>();
-        java.util.List<Sessions.Session> pinnedChats = new java.util.ArrayList<>();
-        java.util.List<Sessions.Session> recent = new java.util.ArrayList<>();
-        int ordinary = 0;
-        for (Sessions.Session s : sessions.all) { // most recent first
-            if (!s.parent.isEmpty() || s.sideChat) continue; // a sub-agent or side chat never shows here
-            if (waitingIn(s)) waiting.add(s);
-            else if (s.archived) continue;
-            else if (s.pinned) pinnedChats.add(s);
-            else if (s.running || ordinary++ < 30) recent.add(s);
-        }
-        addSessionSection(R.string.bubble_waiting_chats, waiting);
-        addSessionSection(R.string.sidebar_pinned, pinnedChats);
-        addSessionSection(R.string.sidebar_recent, recent);
+        // Top controls: filter chips + quick "+ 新建" + search field (kept outside rowsContainer so typing keeps focus)
+        LinearLayout bar = new LinearLayout(svc);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPaddingRelative(dp(8), dp(4), dp(8), dp(6));
+
+        final LinearLayout rowsContainer = new LinearLayout(svc);
+        rowsContainer.setOrientation(LinearLayout.VERTICAL);
+
+        final Runnable[] rebuildRows = new Runnable[1];
+        final LinearLayout chipsRow = new LinearLayout(svc);
+        chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final Runnable refreshChips = () -> {
+            chipsRow.removeAllViews();
+            String[] labels = {
+                    svc.getString(R.string.bubble_filter_all),
+                    svc.getString(R.string.bubble_filter_running),
+                    svc.getString(R.string.bubble_filter_pinned)
+            };
+            for (int i = 0; i < labels.length; i++) {
+                final int mode = i;
+                boolean on = bubbleFilterMode == mode;
+                TextView ch = Ui.single(Ui.text(svc, labels[i], 12, on ? Ui.ACCENT_TEXT : Ui.MUTED));
+                ch.setTypeface(Ui.sans(svc, on ? 600 : 400));
+                ch.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
+                ch.setBackground(rounded(on ? Ui.ACCENT_SOFT : Ui.CARD, 14, on ? Ui.ACCENT : Ui.OUTLINE, 1));
+                ch.setOnClickListener(v -> {
+                    bubbleFilterMode = mode;
+                    rebuildRows[0].run();
+                });
+                LinearLayout.LayoutParams lpCh = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lpCh.setMarginEnd(dp(6));
+                chipsRow.addView(ch, lpCh);
+            }
+        };
+
+        bar.addView(chipsRow, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        TextView newBtn = Ui.single(Ui.text(svc, svc.getString(R.string.bubble_quick_new_btn), 12, Ui.ACCENT_TEXT));
+        newBtn.setTypeface(Ui.sans(svc, 600));
+        newBtn.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
+        newBtn.setBackground(rounded(Ui.ACCENT_SOFT, 14, 0, 0));
+        newBtn.setOnClickListener(v -> quickNewBubbleChat());
+        newBtn.setOnLongClickListener(v -> {
+            showNewChat();
+            return true;
+        });
+        bar.addView(newBtn);
+        sessionList.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        EditText search = new EditText(svc);
+        search.setHint(svc.getString(R.string.bubble_search_chats_hint));
+        search.setHintTextColor(Ui.MUTED);
+        search.setTextColor(Ui.TEXT);
+        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        search.setSingleLine(true);
+        search.setText(bubbleFilterQuery);
+        search.setPaddingRelative(dp(12), dp(7), dp(12), dp(7));
+        search.setBackground(rounded(Ui.CARD, 12, Ui.OUTLINE, 1));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(dp(8), 0, dp(8), dp(6));
+        sessionList.addView(search, slp);
+        sessionList.addView(rowsContainer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        rebuildRows[0] = () -> {
+            refreshChips.run();
+            rowsContainer.removeAllViews();
+            String q = bubbleFilterQuery == null ? "" : bubbleFilterQuery.trim().toLowerCase(java.util.Locale.ROOT);
+            java.util.List<Sessions.Session> waiting = new java.util.ArrayList<>();
+            java.util.List<Sessions.Session> pinnedChats = new java.util.ArrayList<>();
+            java.util.List<Sessions.Session> recent = new java.util.ArrayList<>();
+            int ordinary = 0;
+            for (Sessions.Session s : sessions.all) {
+                if (!s.parent.isEmpty() || s.sideChat) continue;
+                if (bubbleFilterMode == 1 && !s.running) continue;
+                if (bubbleFilterMode == 2 && !s.pinned) continue;
+                if (!q.isEmpty() && !matchesBubbleQuery(s, q)) continue;
+                if (waitingIn(s)) waiting.add(s);
+                else if (s.archived) continue;
+                else if (s.pinned) pinnedChats.add(s);
+                else if (s.running || !q.isEmpty() || bubbleFilterMode != 0 || ordinary++ < 30) recent.add(s);
+            }
+            addSessionSectionTo(rowsContainer, R.string.bubble_waiting_chats, waiting);
+            addSessionSectionTo(rowsContainer, R.string.sidebar_pinned, pinnedChats);
+            addSessionSectionTo(rowsContainer, R.string.sidebar_recent, recent);
+            if (waiting.isEmpty() && pinnedChats.isEmpty() && recent.isEmpty()) {
+                TextView empty = Ui.text(svc, svc.getString(R.string.bubble_no_matching_chats), 13, Ui.MUTED);
+                empty.setPaddingRelative(dp(12), dp(16), dp(12), dp(16));
+                rowsContainer.addView(empty);
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                noteInputActivity();
+                bubbleFilterQuery = s.toString();
+                rebuildRows[0].run();
+            }
+        });
+        rebuildRows[0].run();
     }
 
-    private void addSessionSection(int title, java.util.List<Sessions.Session> chats) {
+    private static boolean matchesBubbleQuery(Sessions.Session s, String q) {
+        if (s.label().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        if (Account.nameOf(s.backend).toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        for (int i = s.messages.size() - 1; i >= 0 && i >= s.messages.size() - 8; i--) {
+            if (s.messages.get(i).text.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        }
+        return false;
+    }
+
+    private void addSessionSectionTo(LinearLayout target, int title, java.util.List<Sessions.Session> chats) {
         if (chats.isEmpty()) return;
         TextView section = Ui.text(svc, svc.getString(title), 12, Ui.MUTED);
         section.setPaddingRelative(dp(8), dp(8), dp(8), dp(4));
-        sessionList.addView(section, new LinearLayout.LayoutParams(
+        target.addView(section, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         for (final Sessions.Session ses : chats) {
-            sessionList.addView(chatRow(ses), new LinearLayout.LayoutParams(
+            target.addView(chatRow(ses), new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
     }
@@ -2853,6 +3146,14 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout first = new LinearLayout(svc);
         first.setGravity(Gravity.CENTER_VERTICAL);
         first.addView(Ui.single(Ui.title(svc, ses.label(), 15)), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        if (ses.collab) {
+            TextView cTag = Ui.monoText(svc, svc.getString(R.string.collab_chip_off), 10, Ui.ACCENT_TEXT);
+            cTag.setPaddingRelative(dp(5), dp(1), dp(5), dp(1));
+            cTag.setBackground(rounded(Ui.ACCENT_SOFT, 6, 0, 0));
+            LinearLayout.LayoutParams ctp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ctp.setMarginStart(dp(6));
+            first.addView(cTag, ctp);
+        }
         if (ses.schedule != null) { // a scheduled task
             ImageView clock = Ui.icon(svc, R.drawable.ms_schedule, Ui.MUTED, 14);
             clock.setContentDescription(svc.getString(R.string.schedule_marker));
@@ -3043,6 +3344,11 @@ final class Bubble implements ChatHub.Listener {
                 : pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
+        if (padChatBtn != null && ses != null) {
+            padChatBtn.setText((ses.running ? "● " : "") + ses.label());
+            padChatBtn.setTextColor(ses.running ? Ui.ACCENT_TEXT : Ui.TEXT);
+        }
+        renderRecentStrip();
         subtitle.setText(modelPopupCard != null && modelPopupCard.isShowingEffort()
                 ? svc.getString(R.string.picker_select_effort) : Models.chip(ses));
         modelChip.setVisibility((showingList && !padMode()) ? View.GONE : View.VISIBLE);
@@ -4973,7 +5279,6 @@ final class Bubble implements ChatHub.Listener {
                         if (pendingConfirm != null) expand();
                         else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk();
                         else {
-                            selectStatusChat();
                             if ("app".equals(action)) openInApp(false);
                             else expand();
                         }
