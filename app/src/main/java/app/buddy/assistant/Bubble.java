@@ -201,15 +201,6 @@ final class Bubble implements ChatHub.Listener {
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
-                if (padMode()) {
-                    // In Pad split-window mode, keep the overlay open while interacting behind it; just dismiss popup/IME focus.
-                    if (modelPopupCard != null) dismissModelPopup();
-                    if (input != null && input.hasFocus()) {
-                        hideKeyboard();
-                        input.clearFocus();
-                    }
-                    return false;
-                }
                 // An edge swipe for Back or an IME candidate tap also lands outside the panel; wait briefly so Back/IME can cancel this.
                 outsideTouchAt = SystemClock.uptimeMillis();
                 root.removeCallbacks(outsideCollapse);
@@ -383,10 +374,10 @@ final class Bubble implements ChatHub.Listener {
 
         // header like the chat screen: the chat's title (tap: all chats) and agent · model, then plain icons
         LinearLayout top = new LinearLayout(svc);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setGravity(Gravity.TOP);
         LinearLayout titles = new LinearLayout(svc);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
+        titles.setPaddingRelative(dp(4), 0, dp(4), 0);
         titles.setContentDescription(svc.getString(R.string.bubble_quick_switch));
         titles.setOnClickListener(v -> toggleSessionList());
         header = new TextView(svc);
@@ -394,13 +385,14 @@ final class Bubble implements ChatHub.Listener {
         header.setTextColor(Ui.TEXT);
         header.setTypeface(Ui.sans(svc, 600));
         header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         header.setSingleLine(true);
         header.setEllipsize(TextUtils.TruncateAt.END);
         header.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
         header.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
         header.setCompoundDrawablePadding(dp(2));
         header.setOnClickListener(v -> toggleSessionList());
-        titles.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        titles.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)));
         // agent · model · effort, as a chip like the chat screen's: tap to change the model or effort. Beside it, while
         // the chat has them, the Linux tools tag (the model chip gives way when there's no room for both, as there)
         LinearLayout chips = new LinearLayout(svc);
@@ -436,7 +428,7 @@ final class Bubble implements ChatHub.Listener {
         bcp.setMarginStart(dp(6));
         chips.addView(bg, bcp);
         LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        chp.topMargin = dp(3);
+        chp.topMargin = dp(2);
         titles.addView(chips, chp);
         top.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         top.addView(toolIcon(R.drawable.ms_add, svc.getString(R.string.bubble_new_chat), Ui.MUTED, v -> showNewChat()));
@@ -1487,7 +1479,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Recents or Home opened (the launcher came to the front): fold the panel back into the bubble. */
     void onLauncherShown() {
-        if (!padMode() && expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
+        if (expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
     }
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
@@ -1762,7 +1754,7 @@ final class Bubble implements ChatHub.Listener {
      * waiting (the bubble's label says so). Only Deny denies.
      */
     private final Runnable outsideCollapse = () -> {
-        if (!padMode() && expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
+        if (expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
     };
     private OnBackInvokedCallback backCallback;
     private OnBackInvokedDispatcher backDispatcher;

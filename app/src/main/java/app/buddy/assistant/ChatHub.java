@@ -432,6 +432,33 @@ final class ChatHub {
         return send(ses, text, files, prompt, scheduled, prompt != null && !scheduled);
     }
 
+    /** Returns up to 6 trailing USER messages in this chat that have not received any BUDDY reply yet. */
+    private String unansweredUserMessages(Sessions.Session ses) {
+        if (ses == null || ses.messages.isEmpty()) return "";
+        List<String> items = new ArrayList<>();
+        for (int i = ses.messages.size() - 1; i >= 0 && items.size() < 6; i--) {
+            Sessions.Msg m = ses.messages.get(i);
+            if (m.kind == Bubble.Kind.BUDDY) break;
+            if (m.kind != Bubble.Kind.USER) continue;
+            String t = m.text == null ? "" : m.text.trim();
+            if (t.isEmpty() && !m.files.isEmpty()) {
+                List<String> names = new ArrayList<>();
+                for (String id : m.files) names.add(Attachments.name(id));
+                t = "[Attachments: " + android.text.TextUtils.join(", ", names) + "]";
+            }
+            if (!t.isEmpty()) items.add(t);
+        }
+        if (items.isEmpty()) return "";
+        java.util.Collections.reverse(items);
+        StringBuilder sb = new StringBuilder();
+        for (String it : items) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append("- ").append(it);
+        }
+        if (sb.length() > 4000) return "…" + sb.substring(sb.length() - 3999);
+        return sb.toString();
+    }
+
     /** rule: a notification rule's run (someone else's message): no shell, files or web. */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
                         boolean rule) {
@@ -450,7 +477,15 @@ final class ChatHub {
             return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
                     : R.string.hub_accessibility_off);
         }
+        final boolean fresh = ses.handover != null || ses.reseed;
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
+        if (prompt == null && !rule && !fresh) {
+            String missed = unansweredUserMessages(ses);
+            if (!missed.isEmpty()) {
+                forAgent = "[Earlier user message(s) in this chat that did not receive a reply yet — please read and address them together with the latest message below:]\n"
+                        + missed + "\n\n[User's latest message:]\n" + forAgent;
+            }
+        }
         if (prompt == null && !rule && ses.parent.isEmpty() && !ses.sideChat && "autopilot".equals(ses.approvals)) {
             forAgent = "[AUTOPILOT_MODE] The user manually enabled Autopilot mode for this chat: execute routine tasks and multi-step workflows autonomously end-to-end without pausing to ask for routine confirmations (Buddy still enforces hard safety checks for payments, passwords/OTPs, and destructive actions).\n\n" + forAgent;
         }
@@ -459,7 +494,6 @@ final class ChatHub {
         }
         // the chat was switched to this agent: it begins anew, with the chat so far (before this message is added)
         // or it's a fork, or the user edited a message (issue #44): the agent starts fresh with the chat up to here
-        final boolean fresh = ses.handover != null || ses.reseed;
         if (fresh) forAgent = (ses.handover != null ? handover(ses) : reseedText(ses)) + forAgent;
         BuddyService svc = BuddyService.get();
         // only the user's own message lifts a Stop: a queued rule run must not undo it
@@ -552,6 +586,9 @@ final class ChatHub {
     private void failRun(Sessions.Session ses, String why) {
         ses.running = false;
         ses.status = "";
+        synchronized (ses.notes) {
+            ses.notes.clear();
+        }
         if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
         String err = lastError(ses);
         add(ses, Bubble.Kind.ERROR, why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err));
@@ -1345,11 +1382,18 @@ final class ChatHub {
     /** A note that arrived too late for the run: becomes the next message (already shown in the chat). */
     private void sendNoteAsMessage(Sessions.Session ses, String text) {
         final int[] run = {-1}; // this run's id, once it has started (as in send)
+        String notePrompt = "(Added while you were working; if it asks something, answer it:) " + text;
+        if (ses.parent.isEmpty() && !ses.sideChat && "autopilot".equals(ses.approvals)) {
+            notePrompt = "[AUTOPILOT_MODE] The user manually enabled Autopilot mode for this chat: execute routine tasks and multi-step workflows autonomously end-to-end without pausing to ask for routine confirmations (Buddy still enforces hard safety checks for payments, passwords/OTPs, and destructive actions).\n\n" + notePrompt;
+        }
+        if (Collab.activeFor(app, ses)) {
+            notePrompt = Collab.buildCoordinatorPrompt(app, ses) + "\n\n---\n\n" + notePrompt;
+        }
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, devArg(ses),
-                    "(Added while you were working; if it asks something, answer it:) " + text, model(ses), "", ses.effort,
-                    "", Lite.on(ses) ? "lite" : "");
+                    notePrompt, model(ses), "", ses.effort,
+                    "", Lite.on(ses) ? "lite" : "", ses.folder);
         } catch (Exception e) {
             add(ses, Bubble.Kind.ERROR, e.getMessage());
             return;

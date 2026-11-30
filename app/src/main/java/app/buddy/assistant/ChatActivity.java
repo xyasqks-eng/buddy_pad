@@ -288,12 +288,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         root.addView(strip, stp);
         // the chat's helpers (see Helpers), each a row that opens its own chat; in a helper's chat, the way back
         helpersBox = column(this);
-        helpersBox.setBackground(rounded(this, CARD, 12));
-        helpersBox.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 12), dp(this, 6));
+        helpersBox.setBackground(rounded(this, CARD, 10));
+        helpersBox.setPaddingRelative(dp(this, 10), dp(this, 4), dp(this, 10), dp(this, 4));
         helpersBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams hbp = full();
         hbp.leftMargin = hbp.rightMargin = dp(this, 12);
-        hbp.topMargin = dp(this, 8);
+        hbp.topMargin = dp(this, 4);
         root.addView(helpersBox, hbp);
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             android.view.WindowInsets in = root.getRootWindowInsets();
@@ -1743,8 +1743,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             head.setGravity(Gravity.CENTER_VERTICAL);
             String boxTitle = logCount > 0
                     ? getString(R.string.collab_panel_title, logCount)
-                    : getString(R.string.helpers_title);
-            head.addView(sectionLabel(this, boxTitle), weight1());
+                    : (l.isEmpty() ? getString(R.string.helpers_title) : getString(R.string.helpers_title) + " (" + l.size() + ")");
+            TextView ht = single(text(this, boxTitle, 12, MUTED));
+            ht.setTypeface(sans(this, 600));
+            ht.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
+            head.addView(ht, weight1());
             if (logCount > 0 && !ses.running) {
                 TextView clr = text(this, getString(R.string.collab_clear_board), 12, MUTED);
                 clr.setPaddingRelative(dp(this, 8), dp(this, 2), dp(this, 8), dp(this, 2));
