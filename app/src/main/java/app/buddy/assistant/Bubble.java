@@ -124,6 +124,7 @@ final class Bubble implements ChatHub.Listener {
     private final java.util.List<String> pendingAttachments = new java.util.ArrayList<>();
     private final java.util.Map<String, OverlayDraft> overlayDrafts = new java.util.HashMap<>();
     private String draftChat;
+    private boolean restoringDraft;
 
     private static final class OverlayDraft {
         final String text;
@@ -200,6 +201,15 @@ final class Bubble implements ChatHub.Listener {
         followKeyboard();
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
+                if (padMode()) {
+                    // In Pad split-window mode, keep the overlay open while interacting behind it; just dismiss popup/IME focus.
+                    if (modelPopupCard != null) dismissModelPopup();
+                    if (input != null && input.hasFocus()) {
+                        hideKeyboard();
+                        input.clearFocus();
+                    }
+                    return false;
+                }
                 // An edge swipe for Back or an IME candidate tap also lands outside the panel; wait briefly so Back/IME can cancel this.
                 outsideTouchAt = SystemClock.uptimeMillis();
                 root.removeCallbacks(outsideCollapse);
@@ -377,6 +387,7 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout titles = new LinearLayout(svc);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
+        titles.setContentDescription(svc.getString(R.string.bubble_quick_switch));
         titles.setOnClickListener(v -> toggleSessionList());
         header = new TextView(svc);
         header.setText("Buddy");
@@ -388,8 +399,8 @@ final class Bubble implements ChatHub.Listener {
         header.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
         header.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
         header.setCompoundDrawablePadding(dp(2));
-        header.setTooltipText(svc.getString(R.string.bubble_quick_switch));
-        titles.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        header.setOnClickListener(v -> toggleSessionList());
+        titles.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         // agent · model · effort, as a chip like the chat screen's: tap to change the model or effort. Beside it, while
         // the chat has them, the Linux tools tag (the model chip gives way when there's no room for both, as there)
         LinearLayout chips = new LinearLayout(svc);
@@ -404,7 +415,7 @@ final class Bubble implements ChatHub.Listener {
         linuxTag = tag;
         LinearLayout.LayoutParams ltp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         chips.addView(tag, ltp);
-        // background mode at a glance, as on the chat screen: green connected, red not; a tap connects or opens its sheet
+        // background mode at a glance, as on the chat screen: long-press opens its sheet so casual taps never jump out
         LinearLayout bg = new LinearLayout(svc);
         bg.setGravity(Gravity.CENTER_VERTICAL);
         bg.setPaddingRelative(dp(7), dp(3), dp(7), dp(3));
@@ -412,7 +423,13 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout.LayoutParams bip = new LinearLayout.LayoutParams(dp(14), dp(14));
         bip.setMarginStart(dp(4));
         bg.addView(Ui.icon(svc, R.drawable.ms_layers, Ui.MUTED, 14), bip);
-        bg.setOnClickListener(v -> backgroundChipTapped());
+        bg.setOnClickListener(null);
+        bg.setClickable(false);
+        bg.setLongClickable(true);
+        bg.setOnLongClickListener(v -> {
+            backgroundChipTapped();
+            return true;
+        });
         bg.setVisibility(View.GONE);
         bgChip = bg;
         LinearLayout.LayoutParams bcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -818,6 +835,7 @@ final class Bubble implements ChatHub.Listener {
             public void afterTextChanged(android.text.Editable e) {
                 noteInputActivity();
                 paintSend.run();
+                if (!restoringDraft) persistOverlayDraft();
             }
         });
         box.addView(inputRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1375,9 +1393,12 @@ final class Bubble implements ChatHub.Listener {
         badge.setVisibility(View.GONE);
         updateThumb();
         placePanel();
+        if (sessions.current != null && input.length() == 0 && pendingAttachments.isEmpty()) {
+            syncOverlayDraftFromDisk(sessions.current.id);
+        }
         // with Back/Home/Recents buttons the keyboard would cover them (it's layered above Buddy's overlay, so
         // above the navigation bar): open it only when the text field is tapped
-        boolean keyboard = pendingConfirm == null && !sessions.current.running && !showingList && !navButtons();
+        boolean keyboard = !padMode() && pendingConfirm == null && !sessions.current.running && !showingList && !navButtons();
         int room = (keyboard && !hasHardwareKeyboard() && !padMode()) ? lastKeyboard[keyboardSlot()] : 0;
         if (room > 0) {
             // room for the keyboard before it slides in, as much as it took last time: it can be slow to say where it
@@ -1413,6 +1434,7 @@ final class Bubble implements ChatHub.Listener {
 
     void collapse() {
         if (!expanded) return;
+        persistOverlayDraft();
         dismissModelPopup();
         if (Voice.listening()) Voice.stopListening();
         expanded = false;
@@ -1462,7 +1484,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Recents or Home opened (the launcher came to the front): fold the panel back into the bubble. */
     void onLauncherShown() {
-        if (expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
+        if (!padMode() && expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
     }
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
@@ -1737,7 +1759,7 @@ final class Bubble implements ChatHub.Listener {
      * waiting (the bubble's label says so). Only Deny denies.
      */
     private final Runnable outsideCollapse = () -> {
-        if (expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
+        if (!padMode() && expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
     };
     private OnBackInvokedCallback backCallback;
     private OnBackInvokedDispatcher backDispatcher;
@@ -2025,6 +2047,7 @@ final class Bubble implements ChatHub.Listener {
         if (pendingAttachments.isEmpty()) {
             pendingStrip.setVisibility(View.GONE);
             if (paintSendBtn != null) paintSendBtn.run();
+            if (!restoringDraft) persistOverlayDraft();
             return;
         }
         pendingStrip.setVisibility(View.VISIBLE);
@@ -2045,6 +2068,7 @@ final class Bubble implements ChatHub.Listener {
             pendingStrip.addView(chip, lpChip);
         }
         if (paintSendBtn != null) paintSendBtn.run();
+        if (!restoringDraft) persistOverlayDraft();
     }
 
     private void updateGlow(boolean thinking) {
@@ -2171,11 +2195,17 @@ final class Bubble implements ChatHub.Listener {
             toast(err);
             return;
         }
-        input.setText("");
-        if (!pendingAttachments.isEmpty()) {
-            pendingAttachments.clear();
-            renderPendingStrip();
+        restoringDraft = true;
+        try {
+            input.setText("");
+            if (!pendingAttachments.isEmpty()) {
+                pendingAttachments.clear();
+                renderPendingStrip();
+            }
+        } finally {
+            restoringDraft = false;
         }
+        if (sessions.current != null) Drafts.clear(svc, sessions.current.id);
         if (padMode()) {
             if (!hasHardwareKeyboard()) hideKeyboard();
             setAnswerVisible(true);
@@ -3311,19 +3341,48 @@ final class Bubble implements ChatHub.Listener {
         scrollToEnd();
     }
 
+    private void persistOverlayDraft() {
+        if (restoringDraft || sessions == null || sessions.current == null || input == null) return;
+        String id = sessions.current.id;
+        Drafts.Entry cur = Drafts.load(svc, id);
+        Drafts.save(svc, id, input.getText().toString(), pendingAttachments, cur.linux, cur.quote);
+    }
+
+    private void syncOverlayDraftFromDisk(String chat) {
+        if (chat == null || input == null) return;
+        Drafts.Entry saved = Drafts.load(svc, chat);
+        if (saved.text.isEmpty() && saved.files.isEmpty()) return;
+        restoringDraft = true;
+        try {
+            pendingAttachments.clear();
+            pendingAttachments.addAll(saved.files);
+            input.setText(saved.text);
+            input.setSelection(input.length());
+            renderPendingStrip();
+        } finally {
+            restoringDraft = false;
+        }
+    }
+
     private void switchOverlayDraft(String chat) {
         if (chat == null || chat.equals(draftChat)) return;
-        if (draftChat != null && sessions.find(draftChat) != null && (input.length() > 0 || !pendingAttachments.isEmpty())) {
-            overlayDrafts.put(draftChat, new OverlayDraft(input.getText().toString(), new java.util.ArrayList<>(pendingAttachments)));
+        if (draftChat != null && sessions.find(draftChat) != null) {
+            Drafts.Entry prev = Drafts.load(svc, draftChat);
+            Drafts.save(svc, draftChat, input.getText().toString(), pendingAttachments, prev.linux, prev.quote);
         }
-        overlayDrafts.keySet().removeIf(id -> sessions.find(id) == null);
+        overlayDrafts.clear();
         draftChat = chat;
-        OverlayDraft saved = overlayDrafts.remove(chat);
-        pendingAttachments.clear();
-        if (saved != null) pendingAttachments.addAll(saved.files);
-        input.setText(saved == null ? "" : saved.text);
-        input.setSelection(input.length());
-        renderPendingStrip();
+        restoringDraft = true;
+        try {
+            Drafts.Entry saved = Drafts.load(svc, chat);
+            pendingAttachments.clear();
+            pendingAttachments.addAll(saved.files);
+            input.setText(saved.text);
+            input.setSelection(input.length());
+            renderPendingStrip();
+        } finally {
+            restoringDraft = false;
+        }
     }
 
     private Sessions.Session renderedFor;
@@ -3370,15 +3429,33 @@ final class Bubble implements ChatHub.Listener {
 
     /** files: attachments already in Buddy's storage (pasted images), to go with the draft. */
     private void openInApp(boolean attach, java.util.ArrayList<String> files) {
+        if (sessions.current == null) return;
+        String id = sessions.current.id;
         String draft = input.getText().toString();
+        java.util.ArrayList<String> allFiles = new java.util.ArrayList<>(pendingAttachments);
+        if (files != null) {
+            for (String f : files) if (!allFiles.contains(f)) allFiles.add(f);
+        }
+        Drafts.Entry existing = Drafts.load(svc, id);
+        Drafts.save(svc, id, draft, allFiles, existing.linux, existing.quote);
+
         android.content.Intent i = new android.content.Intent(svc, ChatActivity.class)
-                .putExtra("id", sessions.current.id)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                .putExtra("id", id)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (!draft.trim().isEmpty()) i.putExtra("draft", draft);
         if (attach) i.putExtra("attach", true);
-        if (files != null) i.putStringArrayListExtra("files", files);
-        input.setText("");
-        collapse();
+        if (!allFiles.isEmpty()) i.putStringArrayListExtra("files", allFiles);
+        restoringDraft = true;
+        try {
+            input.setText("");
+            pendingAttachments.clear();
+            renderPendingStrip();
+            collapse();
+        } finally {
+            restoringDraft = false;
+        }
         svc.startActivity(i);
     }
 
@@ -5032,7 +5109,8 @@ final class Bubble implements ChatHub.Listener {
         if (sessions.current == null) return;
         svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", sessions.current.id)
                 .putExtra(sheet, true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
         collapse();
     }
 

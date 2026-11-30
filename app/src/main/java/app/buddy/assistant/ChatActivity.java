@@ -82,6 +82,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private BackgroundPanel backgroundPanel;
     private Button recheck;
     private boolean resumed;
+    private boolean restoringDraft;
     private FrameLayout outerFrame;
     private LinearLayout chatRoot;
     private FrameLayout sidebarHost;
@@ -506,6 +507,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             public void afterTextChanged(Editable e) {
                 paintSend();
                 renderSlash();
+                if (!restoringDraft) saveDraftNow();
             }
         });
         paintSend();
@@ -689,11 +691,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             shownBack = Math.max(shownBack, ses.messages.size() - find + 3);
         }
         showAll();
-        String draft = getIntent().getStringExtra("draft");
-        if (draft != null && state == null) {
-            input.setText(draft);
-            input.setSelection(draft.length());
-        }
+        restoreDraftFor(ses, state == null, getIntent().getStringExtra("draft"), getIntent().getStringArrayListExtra("files"));
         // from the bubble's attach button, or images pasted there (already copied into Buddy's storage)
         if (state == null && getIntent().getBooleanExtra("attach", false)) input.post(this::attachSheet);
         if (state == null && getIntent().getBooleanExtra("approvals", false)) input.post(this::approvalsSheet);
@@ -701,13 +699,70 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             bgConnectOnOpen = true; // from the bubble's dot: connect right away when it isn't
             input.postDelayed(this::backgroundSheet, 250);
         }
-        java.util.ArrayList<String> files = getIntent().getStringArrayListExtra("files");
-        if (state == null && files != null) {
-            pending.addAll(files);
-            renderTray();
-        }
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (hub == null) return;
+        String id = intent.getStringExtra("id");
+        Sessions.Session target = id == null ? null : hub.sessions.find(id);
+        if (target != null && target != ses) switchToSession(target);
+        int find = intent.getIntExtra("find", -1);
+        if (ses != null && find >= 0 && find < ses.messages.size()) {
+            found = ses.messages.get(find);
+            shownBack = Math.max(shownBack, ses.messages.size() - find + 3);
+            showAll();
+            if (foundView != null) showFound();
+        }
+        String extraDraft = intent.getStringExtra("draft");
+        java.util.ArrayList<String> extraFiles = intent.getStringArrayListExtra("files");
+        if ((extraDraft != null && !extraDraft.isEmpty()) || (extraFiles != null && !extraFiles.isEmpty())) {
+            restoreDraftFor(ses, true, extraDraft, extraFiles);
+        }
+        if (intent.getBooleanExtra("attach", false)) input.post(this::attachSheet);
+        if (intent.getBooleanExtra("approvals", false)) input.post(this::approvalsSheet);
+        if (intent.getBooleanExtra("background", false)) {
+            bgConnectOnOpen = true;
+            input.postDelayed(this::backgroundSheet, 250);
+        }
+        mention(intent.getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
+    }
+
+    private void saveDraftNow() {
+        if (restoringDraft || ses == null || input == null) return;
+        Drafts.save(this, ses.id, input.getText().toString(), pending, pendingLinux, quoted);
+    }
+
+    private void restoreDraftFor(Sessions.Session target, boolean mergeIntent, String extraDraft,
+                                 java.util.List<String> extraFiles) {
+        if (target == null || input == null) return;
+        restoringDraft = true;
+        try {
+            Drafts.Entry d = Drafts.load(this, target.id);
+            pending.clear();
+            pending.addAll(d.files);
+            if (mergeIntent && extraFiles != null) {
+                for (String f : extraFiles) if (!pending.contains(f)) pending.add(f);
+            }
+            pendingLinux.clear();
+            pendingLinux.addAll(d.linux);
+            String txt = d.text;
+            if (mergeIntent && extraDraft != null && !extraDraft.isEmpty()) txt = extraDraft;
+            input.setText(txt);
+            input.setSelection(input.length());
+            setQuote(d.quote.isEmpty() ? null : d.quote);
+            renderTray();
+            paintSend();
+        } finally {
+            restoringDraft = false;
+        }
+        if (mergeIntent && ((extraDraft != null && !extraDraft.isEmpty()) || (extraFiles != null && !extraFiles.isEmpty()))) {
+            saveDraftNow();
+        }
     }
 
     /** The chat's messages from scratch. */
@@ -843,13 +898,28 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (sidebar != null) sidebar.setActiveChat(ses.id);
         refresh();
         paintSending();
-        if (!pendingLinux.isEmpty()) renderTray(); // (chips kept from before the chat was left)
+        if (ses != null && input != null) {
+            Drafts.Entry d = Drafts.load(this, ses.id);
+            if (input.length() == 0 && pending.isEmpty() && pendingLinux.isEmpty() && quoted == null && !d.isEmpty()) {
+                restoreDraftFor(ses, false, null, null);
+            } else {
+                boolean added = false;
+                for (String f : d.files) {
+                    if (!pending.contains(f)) {
+                        pending.add(f);
+                        added = true;
+                    }
+                }
+                if (added) renderTray();
+            }
+        }
         if (found != null && foundView != null) showFound(); // opened from Search: at the message, not the end
-        else scrollToEnd();
+        else if (following) scrollToEnd();
     }
 
     @Override
     protected void onPause() {
+        saveDraftNow();
         if (helpersBox != null) helpersBox.removeCallbacks(helperTick);
         if (sending != null) sending.removeCallbacks(sendingTick);
         for (HelperCard c : helperCards.values()) if (c.watching != null) {
@@ -877,6 +947,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (backgroundPanel != null) backgroundPanel.setShown(false);
         if (Waiting.listener == waitingChanged) Waiting.listener = null;
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        saveDraftNow();
+        super.onStop();
     }
 
     @Override
@@ -968,10 +1044,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
-        input.setText("");
-        setQuote(null);
-        pending.clear();
-        pendingLinux.clear();
+        restoringDraft = true;
+        try {
+            input.setText("");
+            setQuote(null);
+            pending.clear();
+            pendingLinux.clear();
+        } finally {
+            restoringDraft = false;
+        }
+        Drafts.clear(this, ses.id);
         renderTray();
     }
 
@@ -1069,6 +1151,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (next == ses || switchingSession) return;
         switchingSession = true;
         try {
+            saveDraftNow();
             if (Voice.listening()) Voice.stopListening();
             Sessions.Session prev = ses;
             ses = next;
@@ -1081,13 +1164,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (backgroundPanel != null) backgroundPanel.setShown(false);
 
             pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
-            pending.clear();
-            setQuote(null);
             shownBack = Sessions.PAGE;
             lastShown = null;
             found = null;
             foundView = null;
-            if (input != null) input.setText("");
+            restoreDraftFor(ses, false, null, null);
 
             // Rebind per-session browser & background panels in place
             if (chatRoot != null && browser != null) {
@@ -4084,6 +4165,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             tray.addView(f, p);
         }
         paintSend();
+        if (!restoringDraft) saveDraftNow();
     }
 
     /** A photo thumbnail (rounded) or a file chip; tapping opens it in another app. */
@@ -4474,9 +4556,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** The message quoted into the box (null: none). */
     private void setQuote(String q) {
         quoted = q;
-        if (quoteBox == null) return;
-        quoteText.setText(q == null ? "" : q);
-        quoteBox.setVisibility(q == null ? View.GONE : View.VISIBLE);
+        if (quoteBox != null) {
+            quoteText.setText(q == null ? "" : q);
+            quoteBox.setVisibility(q == null ? View.GONE : View.VISIBLE);
+        }
+        if (!restoringDraft) saveDraftNow();
     }
 
     /** A quote's look: an accent bar and the quoted text, muted, in a rounded box of color bg; added to parent. */
