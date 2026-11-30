@@ -511,6 +511,7 @@ final class Bubble implements ChatHub.Listener {
         // the user scrolled up to read: new messages don't pull the chat down meanwhile (issue #73). At the end, it
         // stays there as the chat grows, once laid out (a post before the layout fell short of a long reply)
         scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            if (!expanded || !scroll.isShown() || hasSavedReadingPosition()) return;
             boolean was = pinned;
             pinned = y + scroll.getHeight() >= messages.getHeight() - dp(160);
             // back at the end: what piled up while the user read goes now (kept meanwhile, so the text stayed put)
@@ -522,7 +523,7 @@ final class Bubble implements ChatHub.Listener {
             boolean grewAtEnd = n != endSeen[0] || last != endSeen[1]; // (not a log opened further up)
             endSeen[0] = n;
             endSeen[1] = last;
-            if (pinned && grewAtEnd && b - t != ob - ot) scroll.scrollTo(0, b - t);
+            if (pinned && !hasSavedReadingPosition() && grewAtEnd && b - t != ob - ot) scroll.scrollTo(0, b - t);
         });
         helpersList = new LinearLayout(svc);
         helpersList.setOrientation(LinearLayout.VERTICAL);
@@ -1404,7 +1405,7 @@ final class Bubble implements ChatHub.Listener {
         panel.setAlpha(0f);
         panel.animate().scaleX(1f).scaleY(1f).alpha(1f)
                 .setInterpolator(new OvershootInterpolator(0.9f)).setDuration(260).start();
-        scrollToEnd();
+        resumeReadingPosition();
         root.post(this::registerBack);
         updateViewing();
         if (keyboard) {
@@ -1418,6 +1419,7 @@ final class Bubble implements ChatHub.Listener {
 
     void collapse() {
         if (!expanded) return;
+        rememberReadingPosition();
         persistOverlayDraft();
         dismissModelPopup();
         if (Voice.listening()) Voice.stopListening();
@@ -1426,6 +1428,7 @@ final class Bubble implements ChatHub.Listener {
         picking = false;
         pickingModel = false;
         pickingQuota = false;
+        showListMode();
         svc.marks().setPanelOpen(false);
         updateViewing();
         if (sessions.current != null && hub.isDisposableEmpty(sessions.current)) {
@@ -1947,6 +1950,8 @@ final class Bubble implements ChatHub.Listener {
 
     private void setAnswerVisible(boolean show) {
         if (modelPopupCard != null) dismissModelPopup();
+        boolean changed = answerVisible != show;
+        if (changed && !show) rememberReadingPosition();
         answerVisible = show;
         if (padMode() && panel != null) {
             panel.animate().cancel();
@@ -1959,7 +1964,7 @@ final class Bubble implements ChatHub.Listener {
             answerRoot.setVisibility(show ? View.VISIBLE : View.GONE);
         }
         if (answerToggleBtn != null) answerToggleBtn.setText(show ? "最小化 ▾" : "展开对话 ▴");
-        if (show && !showingList) scrollToEnd();
+        if (changed && show) resumeReadingPosition();
     }
 
     private void toggleAnswerAlpha() {
@@ -2631,6 +2636,7 @@ final class Bubble implements ChatHub.Listener {
         }
         paintLive();
         reanchorPadWindow();
+        if (!showingList && hasSavedReadingPosition()) resumeReadingPosition();
     }
 
     /** "+": pick the agent for a new chat, as in the app's New chat sheet. */
@@ -5032,16 +5038,89 @@ final class Bubble implements ChatHub.Listener {
     /** When the user last sent a message from the bubble: that one shows, wherever they were reading. */
     private long sentAt;
 
+    private static final class ReadingPosition {
+        final String chatId;
+        final int scrollY;
+        final View firstVisible;
+        final int offset;
+
+        ReadingPosition(String chatId, int scrollY, View firstVisible) {
+            this.chatId = chatId;
+            this.scrollY = scrollY;
+            this.firstVisible = firstVisible;
+            this.offset = firstVisible == null ? 0 : scrollY - firstVisible.getTop();
+        }
+    }
+
+    private ReadingPosition readingPosition;
+
+    private boolean hasSavedReadingPosition() {
+        return readingPosition != null && renderedFor != null && readingPosition.chatId.equals(renderedFor.id);
+    }
+
+    private void rememberReadingPosition() {
+        if (!expanded || showingList || cardOnly || renderedFor == null || hasSavedReadingPosition()
+                || !scroll.isShown() || scroll.getHeight() == 0) return;
+        int y = scroll.getScrollY();
+        View firstVisible = null;
+        for (int i = 0; i < messages.getChildCount(); i++) {
+            View child = messages.getChildAt(i);
+            if (child.getBottom() > y) {
+                firstVisible = child;
+                break;
+            }
+        }
+        readingPosition = new ReadingPosition(renderedFor.id, y, firstVisible);
+    }
+
+    private void reopenLastConversation() {
+        if (readingPosition != null && !CodexLive.on()) {
+            Sessions.Session previous = sessions.find(readingPosition.chatId);
+            if (previous == null) readingPosition = null;
+            else if (previous != sessions.current) hub.select(previous);
+        }
+        expand();
+    }
+
+    private void resumeReadingPosition() {
+        if (!expanded || showingList || cardOnly || !scroll.isShown()) return;
+        if (!hasSavedReadingPosition()) {
+            scrollToEnd();
+            return;
+        }
+        ReadingPosition saved = readingPosition;
+        ScrollView target = scroll;
+        target.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                target.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (scroll != target || !expanded || !target.isShown() || showingList || cardOnly
+                        || readingPosition != saved || !hasSavedReadingPosition()) return true;
+                View anchor = saved.firstVisible;
+                int y = anchor != null && anchor.getParent() == messages
+                        ? anchor.getTop() + saved.offset : saved.scrollY;
+                target.scrollTo(0, y);
+                pinned = target.getScrollY() + target.getHeight() >= messages.getHeight() - dp(160);
+                readingPosition = null;
+                return true;
+            }
+        });
+    }
+
     /** A new message or step: the chat follows it only while the user is at its end. */
     private void followEnd() {
         if (pinned) scrollToEnd();
     }
 
     private void scrollToEnd() {
+        if (hasSavedReadingPosition()) return;
         pinned = true;
         while (messages.getChildCount() > Sessions.PAGE) messages.removeViewAt(0); // the oldest go: none is being read
         // a jump, not fullScroll's animation: its frames on the way read as "scrolled up" and unpinned the chat
-        scroll.post(() -> scroll.scrollTo(0, messages.getHeight()));
+        ScrollView target = scroll;
+        target.post(() -> {
+            if (target == scroll && !hasSavedReadingPosition()) target.scrollTo(0, messages.getHeight());
+        });
     }
 
     private TextView subtitle, stripText;
@@ -5340,7 +5419,7 @@ final class Bubble implements ChatHub.Listener {
                         else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk();
                         else {
                             if ("app".equals(action)) openInApp(false);
-                            else expand();
+                            else reopenLastConversation();
                         }
                     }
                     return true;
