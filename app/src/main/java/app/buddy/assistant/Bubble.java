@@ -465,16 +465,8 @@ final class Bubble implements ChatHub.Listener {
         panel.addView(recentBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // how this chat asks before the agent's actions, as on the chat screen; long-press only in the bubble so a
-        // casual tap over the panel never jumps out of the current app
         approvals = Ui.approvalsLine(svc);
-        approvals.setOnClickListener(null);
-        approvals.setClickable(false);
-        approvals.setLongClickable(true);
-        approvals.setOnLongClickListener(v -> {
-            openChatSheet("approvals");
-            return true;
-        });
+        approvals.setVisibility(View.GONE);
         LinearLayout.LayoutParams apl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         apl.leftMargin = apl.rightMargin = -dp(12);
@@ -3406,8 +3398,7 @@ final class Bubble implements ChatHub.Listener {
         renderHelpers(showingList ? null : ses);
         linuxTag.setVisibility(!showingList && ses.dev ? View.VISIBLE : View.GONE);
         bgChip.setVisibility(!showingList && Linux.installed(svc) ? View.VISIBLE : View.GONE);
-        approvals.setVisibility(!showingList && hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
-        Ui.paintApprovals(svc, approvals, ses.approvals);
+        approvals.setVisibility(View.GONE);
         paintBackgroundChip();
         checkBackground(false);
         boolean working = !showingList && (ses.running || controlling);

@@ -555,10 +555,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lbp.topMargin = dp(this, 4);
         root.addView(liveBar, lbp);
 
-        // the outer frame takes the system-bar insets and hosts the split sidebar (tablet) or slide-out drawer (phone)
+        // the outer frame takes the system-bar + IME insets explicitly so Android 15/16 never covers the composer
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(BG);
-        frame.setFitsSystemWindows(true);
+        frame.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets sys = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+            int bottom = Math.max(sys.bottom, ime.bottom);
+            v.setPadding(sys.left, sys.top, sys.right, bottom);
+            if (ime.bottom > 0 && following) scrollToEnd();
+            return android.view.WindowInsets.CONSUMED;
+        });
 
         sidebar = new ChatSidebar(this, hub, new ChatSidebar.Callbacks() {
             @Override

@@ -378,7 +378,7 @@ final class ChatHub {
      */
     String send(final Sessions.Session ses, String text, List<String> files, List<String> linux) {
         if (linux == null || linux.isEmpty()) return send(ses, text, files);
-        if (ses.running) return app.getString(R.string.hub_still_working_attachments);
+        if (ses.running) return addNote(ses, text, files, linux);
         String skill = Skills.prompt(app, ses.backend, text);
         String forAgent = (skill != null ? skill : text.isEmpty() ? "Have a look at these files." : text)
                 + "\n\nFiles in Linux tools:\n" + android.text.TextUtils.join("\n", linux);
@@ -463,8 +463,7 @@ final class ChatHub {
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
                         boolean rule) {
         if (ses.running) {
-            if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
-            return addNote(ses, text);
+            return addNote(ses, text, files, sendingLinux);
         }
         boolean hasFiles = files != null && !files.isEmpty();
         if (text.isEmpty() && !hasFiles && sendingLinux == null) return null;
@@ -588,6 +587,8 @@ final class ChatHub {
         ses.status = "";
         synchronized (ses.notes) {
             ses.notes.clear();
+            ses.noteFiles.clear();
+            ses.noteLinux.clear();
         }
         if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
         String err = lastError(ses);
@@ -1291,21 +1292,38 @@ final class ChatHub {
                         Prefs.setHadReply(app);
                         if (ses.parent.isEmpty() && !ses.sideChat) flash(ses, ses.lastReply);
                     }
-                    // what the user added but the agent never got (it made no phone action since): send it now
+                    // what the user added while the chat worked (text and/or attachments): send it as a follow-up turn
                     String left;
+                    final List<String> qFiles;
+                    final List<String> qLinux;
                     synchronized (ses.notes) {
                         left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes);
                         ses.notes.clear();
+                        qFiles = new ArrayList<>(ses.noteFiles);
+                        ses.noteFiles.clear();
+                        qLinux = new ArrayList<>(ses.noteLinux);
+                        ses.noteLinux.clear();
                     }
-                    if (left != null && "stopped".equals(ses.outcome)) {
-                        // Stop means stop: no new run; the notes go back into the chat's message box
-                        ses.unsent = ses.unsent == null ? left : ses.unsent + "\n" + left;
-                        add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_note_not_sent));
-                    } else if (left != null) {
-                        final String msg = left;
-                        main.post(() -> {
-                            if (!ses.running) sendNoteAsMessage(ses, msg);
-                        });
+                    if (left != null || !qFiles.isEmpty() || !qLinux.isEmpty()) {
+                        if ("stopped".equals(ses.outcome)) {
+                            // Stop means stop: no new run; put notes and queued files back so nothing is lost
+                            if (left != null) ses.unsent = ses.unsent == null ? left : ses.unsent + "\n" + left;
+                            if (!qFiles.isEmpty() || !qLinux.isEmpty()) {
+                                Drafts.Entry curD = Drafts.load(app, ses.id);
+                                List<String> df = new ArrayList<>(curD.files);
+                                for (String f : qFiles) if (!df.contains(f)) df.add(f);
+                                List<String> dl = new ArrayList<>(curD.linux);
+                                for (String lp2 : qLinux) if (!dl.contains(lp2)) dl.add(lp2);
+                                String dt = left != null ? (curD.text.trim().isEmpty() ? left : curD.text + "\n" + left) : curD.text;
+                                Drafts.save(app, ses.id, dt, df, dl, curD.quote);
+                            }
+                            add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_note_not_sent));
+                        } else {
+                            final String msg = left == null ? "" : left;
+                            main.post(() -> {
+                                if (!ses.running) sendNoteAsMessage(ses, msg, qFiles, qLinux);
+                            });
+                        }
                     }
                 }
                 break;
@@ -1342,20 +1360,38 @@ final class ChatHub {
     }
 
     /**
-     * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
-     * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
+     * Something the user says while the chat works (text and/or attachments): shown in the chat now, passed to the
+     * agent with its next phone action (text-only via takeNotes), or sent as the next message right after this turn ends.
      */
     String addNote(Sessions.Session ses, String text) {
+        return addNote(ses, text, null, null);
+    }
+
+    String addNote(Sessions.Session ses, String text, List<String> files, List<String> linux) {
         text = text == null ? "" : text.trim();
-        if (text.isEmpty()) return null;
-        if (!ses.running) return send(ses, text, null);
+        boolean hasFiles = files != null && !files.isEmpty();
+        boolean hasLinux = linux != null && !linux.isEmpty();
+        if (text.isEmpty() && !hasFiles && !hasLinux) return null;
+        if (!ses.running) return hasLinux ? send(ses, text, files, linux) : send(ses, text, files);
         // writing to the agent while paused in the browser's live view: the user is done there
         BuddyService svc = BuddyService.get();
         if (svc != null && svc.pausedForBrowser()) svc.resume();
         synchronized (ses.notes) {
-            ses.notes.add(text);
+            if (!text.isEmpty()) ses.notes.add(text);
+            if (hasFiles) {
+                for (String f : files) if (f != null && !f.isEmpty() && !ses.noteFiles.contains(f)) ses.noteFiles.add(f);
+            }
+            if (hasLinux) {
+                for (String p : linux) if (p != null && !p.isEmpty() && !ses.noteLinux.contains(p)) ses.noteLinux.add(p);
+            }
         }
-        add(ses, Bubble.Kind.USER, text);
+        sessions.add(ses, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
+        Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
+        if (hasLinux) {
+            um.linux.addAll(linux);
+            sessions.save(ses);
+        }
+        for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
         add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_note_added, ses.brainName()));
         changed();
         return null;
@@ -1379,10 +1415,17 @@ final class ChatHub {
                 ? "opencode/big-pickle" : "";
     }
 
-    /** A note that arrived too late for the run: becomes the next message (already shown in the chat). */
-    private void sendNoteAsMessage(Sessions.Session ses, String text) {
+    /** A note that arrived while the chat was working: becomes the next turn (already shown in the chat). */
+    private void sendNoteAsMessage(Sessions.Session ses, String text, List<String> files, List<String> linux) {
         final int[] run = {-1}; // this run's id, once it has started (as in send)
-        String notePrompt = "(Added while you were working; if it asks something, answer it:) " + text;
+        boolean hasFiles = files != null && !files.isEmpty();
+        boolean hasLinux = linux != null && !linux.isEmpty();
+        String body = (text == null || text.isEmpty()) && (hasFiles || hasLinux)
+                ? "Have a look at what I attached." : (text == null ? "" : text);
+        if (hasLinux) {
+            body = body + "\n\nFiles in Linux tools:\n" + android.text.TextUtils.join("\n", linux);
+        }
+        String notePrompt = "(Added while you were working; if it asks something, answer it:) " + body;
         if (ses.parent.isEmpty() && !ses.sideChat && "autopilot".equals(ses.approvals)) {
             notePrompt = "[AUTOPILOT_MODE] The user manually enabled Autopilot mode for this chat: execute routine tasks and multi-step workflows autonomously end-to-end without pausing to ask for routine confirmations (Buddy still enforces hard safety checks for payments, passwords/OTPs, and destructive actions).\n\n" + notePrompt;
         }
@@ -1392,7 +1435,7 @@ final class ChatHub {
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, devArg(ses),
-                    notePrompt, model(ses), "", ses.effort,
+                    notePrompt, model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort,
                     "", Lite.on(ses) ? "lite" : "", ses.folder);
         } catch (Exception e) {
             add(ses, Bubble.Kind.ERROR, e.getMessage());
@@ -1439,7 +1482,7 @@ final class ChatHub {
             if (chat != null ? !s.id.equals(chat) : !s.parent.isEmpty()) continue;
             String joined;
             synchronized (s.notes) {
-                if (s.notes.isEmpty()) continue;
+                if (s.notes.isEmpty() || !s.noteFiles.isEmpty() || !s.noteLinux.isEmpty()) continue;
                 joined = android.text.TextUtils.join("\n", s.notes);
                 s.notes.clear();
             }

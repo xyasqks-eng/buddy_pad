@@ -168,8 +168,10 @@ final class Sessions {
         String lastReply = "";
         long lastEventAt;
         int runId;
-        /** What the user added while this chat was working, not yet passed to the agent (guarded by itself). */
+        /** What the user added while this chat was working, not yet passed to the agent (guarded by notes). */
         final List<String> notes = new ArrayList<>();
+        final List<String> noteFiles = new ArrayList<>();
+        final List<String> noteLinux = new ArrayList<>();
         /** Notes the agent never got because the user stopped it: put back into the message box (main thread). */
         String unsent;
         /**
