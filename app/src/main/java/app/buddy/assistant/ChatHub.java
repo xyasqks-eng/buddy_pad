@@ -250,6 +250,7 @@ final class ChatHub {
     /** A new chat; select: make it the one the bubble shows (a rule's chat doesn't take over the bubble). */
     Sessions.Session create(String backend, boolean select) {
         Sessions.Session s = sessions.create(backend, select);
+        pruneEmptyInternal(s);
         changed();
         return s;
     }
@@ -257,6 +258,7 @@ final class ChatHub {
     /** A new chat from a New chat sheet, with Linux tools as its switch says (the others get the Settings default). */
     Sessions.Session create(String backend, boolean select, boolean dev) {
         Sessions.Session s = sessions.create(backend, select, dev);
+        pruneEmptyInternal(s);
         changed();
         return s;
     }
@@ -276,8 +278,38 @@ final class ChatHub {
         return s;
     }
 
+    boolean isDisposableEmpty(Sessions.Session s) {
+        if (s == null || !sessions.all.contains(s)) return false;
+        if (!s.messages.isEmpty() || s.running || !s.parent.isEmpty() || s.sideChat || s.schedule != null) return false;
+        return Drafts.load(app, s.id).isEmpty();
+    }
+
+    private boolean pruneEmptyInternal(Sessions.Session keep) {
+        int mainCount = 0;
+        for (Sessions.Session item : sessions.all) {
+            if (item.parent.isEmpty() && !item.sideChat) mainCount++;
+        }
+        List<Sessions.Session> drop = new ArrayList<>();
+        for (Sessions.Session item : new ArrayList<>(sessions.all)) {
+            if (mainCount <= 1) break;
+            if (item == keep || viewing.contains(item)) continue;
+            if (isDisposableEmpty(item)) {
+                drop.add(item);
+                mainCount--;
+            }
+        }
+        if (drop.isEmpty()) return false;
+        for (Sessions.Session item : drop) deleteOne(item);
+        return true;
+    }
+
+    void pruneEmptyExcept(Sessions.Session keep) {
+        if (pruneEmptyInternal(keep)) changed();
+    }
+
     void select(Sessions.Session s) {
         sessions.select(s);
+        pruneEmptyInternal(s);
         changed();
     }
 
@@ -294,6 +326,7 @@ final class ChatHub {
         if (s == null || !sessions.all.contains(s)) return;
         s.running = false;
         savedFiles.remove(s.id);
+        Drafts.clear(app, s.id);
         if (CodexLive.on(s)) CodexLive.end(null);
         StepLog.deleteChat(app, s.id);
         Routines.forget(s.id);

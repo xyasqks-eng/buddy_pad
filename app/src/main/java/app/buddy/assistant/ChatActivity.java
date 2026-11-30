@@ -957,6 +957,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     @Override
     protected void onDestroy() {
+        if (isFinishing() && hub != null && ses != null && hub.isDisposableEmpty(ses)) {
+            hub.pruneEmptyExcept(null);
+        }
         if (workspacePanel != null) workspacePanel.destroy();
         super.onDestroy();
     }

@@ -1444,6 +1444,9 @@ final class Bubble implements ChatHub.Listener {
         pickingQuota = false;
         svc.marks().setPanelOpen(false);
         updateViewing();
+        if (sessions.current != null && hub.isDisposableEmpty(sessions.current)) {
+            hub.pruneEmptyExcept(null);
+        }
         unregisterBack();
         hideKeyboard();
         keyboardDue = 0;
@@ -2957,12 +2960,12 @@ final class Bubble implements ChatHub.Listener {
         }
         java.util.List<Sessions.Session> items = new java.util.ArrayList<>();
         for (Sessions.Session s : sessions.all) {
-            if (!s.parent.isEmpty() || s.sideChat || s.archived) continue;
+            if (!s.parent.isEmpty() || s.sideChat || s.archived || (s.messages.isEmpty() && !s.running)) continue;
             if (s.running || s == sessions.current) items.add(s);
         }
         for (Sessions.Session s : sessions.all) {
             if (items.size() >= 6) break;
-            if (!s.parent.isEmpty() || s.sideChat || s.archived || items.contains(s)) continue;
+            if (!s.parent.isEmpty() || s.sideChat || s.archived || (s.messages.isEmpty() && !s.running) || items.contains(s)) continue;
             items.add(s);
         }
         if (items.size() < 2) {
@@ -3107,6 +3110,7 @@ final class Bubble implements ChatHub.Listener {
             int ordinary = 0;
             for (Sessions.Session s : sessions.all) {
                 if (!s.parent.isEmpty() || s.sideChat) continue;
+                if (s.messages.isEmpty() && !s.running && !waitingIn(s)) continue;
                 if (bubbleFilterMode == 1 && !s.running) continue;
                 if (bubbleFilterMode == 2 && !s.pinned) continue;
                 if (!q.isEmpty() && !matchesBubbleQuery(s, q)) continue;

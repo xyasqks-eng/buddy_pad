@@ -291,11 +291,23 @@ final class Sessions {
         dir.mkdirs();
         loadGroups();
         boolean older = load(); // chats from before Linux tools were per chat
+        boolean pruned = false;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Session s = all.get(i);
+            if (s.parent.isEmpty() && !s.sideChat && s.messages.isEmpty() && !s.running
+                    && s.schedule == null && Drafts.load(c, s.id).isEmpty()) {
+                all.remove(i);
+                //noinspection ResultOfMethodCallIgnored
+                file(s.id).delete();
+                pruned = true;
+            }
+        }
         if (all.isEmpty()) create(Prefs.backend(c));
         String cur = sp.getString("current", null);
         current = find(cur);
         if (current == null || current.sideChat) current = first();
         if (older) save(); // so they keep what Settings said now, whatever it says later
+        else if (pruned) saveOrder();
     }
 
     Session create(String backend) {

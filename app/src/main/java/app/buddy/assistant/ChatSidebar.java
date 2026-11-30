@@ -335,7 +335,7 @@ final class ChatSidebar extends LinearLayout {
     private List<Sessions.Session> selectedChats() {
         List<Sessions.Session> selected = new ArrayList<>();
         for (Sessions.Session chat : hub.sessions.all) {
-            if (!chat.parent.isEmpty() || chat.sideChat) continue;
+            if (!chat.parent.isEmpty() || chat.sideChat || (chat.messages.isEmpty() && !chat.running)) continue;
             if (marked.contains(chat.id) && chat.archived == showArchived) selected.add(chat);
         }
         return selected;
@@ -398,6 +398,7 @@ final class ChatSidebar extends LinearLayout {
         int totalArchived = 0;
         for (Sessions.Session s : hub.sessions.all) {
             if (!s.parent.isEmpty() || s.sideChat) continue;
+            if (s.messages.isEmpty() && !s.running) continue;
             Sessions.Group g = hub.sessions.group(s.groupId);
             if (s.archived) totalArchived++;
             if (filtering && !ChatOrganization.matches(query, s.label(), g == null ? "" : g.name)) continue;
