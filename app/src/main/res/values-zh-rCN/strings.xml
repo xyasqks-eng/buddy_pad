@@ -2526,6 +2526,8 @@
     <string name="walk_location">位置信息</string>
     <string name="background_mute">将隐藏屏幕上的应用静音</string>
     <string name="background_mute_info">在隐藏屏幕上处于前台的应用不会发出声音（例如自动开始播放的视频），除非它也在你的屏幕上。应用离开隐藏屏幕后，Buddy 会恢复它的声音，而且从不改动你自己静音的应用。需要助手正在运行。</string>
+    <string name="background_low_res">低画质后台虚拟屏</string>
+    <string name="background_low_res_info">将后台虚拟屏按低分辨率渲染（如 720p），大幅减少显存占用和卡顿，界面布局与点击不受影响。重新打开后台虚拟屏时生效。</string>
 
     <!-- Keep Wireless debugging on (DebugLock). -->
     <string name="debug_lock">保持无线调试开启</string>

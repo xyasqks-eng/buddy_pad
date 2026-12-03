@@ -264,6 +264,13 @@ public class BackgroundActivity extends Screen {
                 });
         mute.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
         body.addView(mute, full());
+        LinearLayout lowRes = switchRow(this, getString(R.string.background_low_res), getString(R.string.background_low_res_info),
+                Prefs.backgroundLowRes(this), on -> {
+                    Prefs.setBackgroundLowRes(this, on);
+                    Background.closeAll(this);
+                });
+        lowRes.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
+        body.addView(lowRes, full());
         // phone commands (issue #22): the agent's own command line on the phone, through the same helper
         TextView pc = sectionLabel(this, getString(R.string.background_shell));
         body.addView(pc, gap(18));

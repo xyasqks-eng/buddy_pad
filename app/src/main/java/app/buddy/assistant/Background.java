@@ -2,6 +2,7 @@ package app.buddy.assistant;
 
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.hardware.display.DisplayManager;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -271,12 +272,53 @@ final class Background {
     }
 
     /**
+     * Dimensions {width, height, dpi} for a background virtual display.
+     * When low-res is on, scales down to at most 720 px short side and 160 dpi (keeping the same logical dp
+     * layout, e.g. 2880x1800@400dpi -> 1152x720@160dpi, ~84% fewer pixels).
+     */
+    static int[] screenSize(Context c) {
+        DisplayMetrics m = c.getResources().getDisplayMetrics();
+        int w = m.widthPixels, h = m.heightPixels, dpi = m.densityDpi;
+        if (!Prefs.backgroundLowRes(c)) return new int[]{w, h, dpi};
+        int shortSide = Math.min(w, h);
+        float scale = 1f;
+        if (shortSide > 720) scale = Math.min(scale, 720f / shortSide);
+        if (dpi > 160) scale = Math.min(scale, 160f / dpi);
+        if (shortSide * scale < 360) scale = Math.min(1f, 360f / shortSide);
+        if (dpi * scale < 120) scale = Math.min(1f, 120f / dpi);
+        int sw = Math.max(200, Math.round(w * scale) & ~1);
+        int sh = Math.max(200, Math.round(h * scale) & ~1);
+        int sdpi = Math.max(120, Math.round(dpi * scale));
+        return new int[]{sw, sh, sdpi};
+    }
+
+    /** Real pixel/density metrics of displayId (virtual display or default screen). */
+    static DisplayMetrics displayMetrics(Context c, int displayId) {
+        if (displayId != Display.DEFAULT_DISPLAY) {
+            DisplayManager dm = c.getSystemService(DisplayManager.class);
+            Display disp = dm == null ? null : dm.getDisplay(displayId);
+            if (disp != null) {
+                DisplayMetrics out = new DisplayMetrics();
+                disp.getRealMetrics(out);
+                if (out.widthPixels > 0 && out.heightPixels > 0) return out;
+            }
+        }
+        return c.getResources().getDisplayMetrics();
+    }
+
+    /** Close every tracked hidden display (e.g., after changing hidden-screen resolution). */
+    static void closeAll(Context c) {
+        for (String chat : new ArrayList<>(displays.keySet())) close(c, chat);
+    }
+
+    /**
      * The display the chat works on, made now if it has none (and the helper started if it isn't running). Called for
      * every phone tool of a background chat, which also tells the helper the display is still in use.
      */
     static int display(Context c, String chat) throws Unavailable {
-        DisplayMetrics m = c.getResources().getDisplayMetrics();
-        String open = "open\t" + chat + "\t" + m.widthPixels + "\t" + m.heightPixels + "\t" + m.densityDpi;
+        int[] sz = screenSize(c);
+        String open = "open\t" + chat + "\t" + sz[0] + "\t" + sz[1] + "\t" + sz[2];
+        boolean had = displays.containsKey(chat);
         String id;
         try {
             id = call(c, open);
@@ -290,6 +332,16 @@ final class Background {
             }
         }
         int d = Integer.parseInt(id.trim());
+        if (!had) {
+            DisplayMetrics actual = displayMetrics(c, d);
+            if (Math.abs(Math.max(actual.widthPixels, actual.heightPixels) - Math.max(sz[0], sz[1])) > 64) {
+                try {
+                    call(c, "close\t" + chat);
+                    d = Integer.parseInt(call(c, open).trim());
+                } catch (IOException ignored) {
+                }
+            }
+        }
         displays.put(chat, d);
         keepAlive(c.getApplicationContext());
         HiddenMute.check(c); // an app that starts playing there stays quiet

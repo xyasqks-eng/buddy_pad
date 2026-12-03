@@ -2788,6 +2788,8 @@
     <!-- Mute apps on hidden screens -->
     <string name="background_mute">Mute apps on hidden screens</string>
     <string name="background_mute_info">An app in front on a hidden screen makes no sound (a video that starts by itself), unless it\'s on your screen too. Buddy puts its sound back when it leaves the hidden screen, and never touches an app you muted yourself. Needs the helper running.</string>
+    <string name="background_low_res">Low-res hidden screens</string>
+    <string name="background_low_res_info">Render background virtual screens at lower resolution (e.g. 720p) to cut GPU memory and lag while keeping the same layout. Applies when a hidden screen opens.</string>
 
     <!-- Keep Wireless debugging on (DebugLock). -->
     <string name="debug_lock">Keep Wireless debugging on</string>

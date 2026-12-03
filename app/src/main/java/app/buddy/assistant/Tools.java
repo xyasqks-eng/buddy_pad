@@ -1198,6 +1198,11 @@ final class Tools {
         return d == null ? Display.DEFAULT_DISPLAY : d;
     }
 
+    /** Metrics of the display this call acts on (the chat's hidden screen, or the real screen). */
+    private DisplayMetrics displayMetrics() {
+        return Background.displayMetrics(svc, display());
+    }
+
     /** Does this call work on a background chat's display instead of the real screen? */
     private static boolean background() {
         return display() != Display.DEFAULT_DISPLAY;
@@ -1264,7 +1269,7 @@ final class Tools {
     // ---------------------------------------------------------- read_screen
 
     private String readScreen() {
-        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        DisplayMetrics dm = displayMetrics();
         StringBuilder sb = new StringBuilder();
         sb.append("Screen ").append(dm.widthPixels).append('x').append(dm.heightPixels).append(" px\n");
         if (background()) sb.append("This is " + (Background.outside(screenKey()) ? "your" : "the chat's") + " background screen: the user doesn't see it and keeps using their "
@@ -2017,7 +2022,7 @@ final class Tools {
      * of the screen, and the next one at least twice as far), else null.
      */
     private AccessibilityNodeInfo nearest(List<AccessibilityNodeInfo> found, int[] at) {
-        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        DisplayMetrics dm = displayMetrics();
         double near = Math.hypot(dm.widthPixels, dm.heightPixels) / 10, best = Double.MAX_VALUE, second = Double.MAX_VALUE;
         AccessibilityNodeInfo pick = null;
         Rect r = new Rect();
@@ -2165,14 +2170,14 @@ final class Tools {
     private boolean aimedAt(AccessibilityNodeInfo n, int x, int y) {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
-        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        DisplayMetrics dm = displayMetrics();
         if ((long) r.width() * r.height() > (long) dm.widthPixels * dm.heightPixels / 6) return false;
         int slackX = Math.max(dp(24), r.width() / 4), slackY = Math.max(dp(24), r.height() / 4);
         return Math.abs(x - r.centerX()) <= slackX && Math.abs(y - r.centerY()) <= slackY;
     }
 
     private int dp(int v) {
-        return Math.round(v * svc.getResources().getDisplayMetrics().density);
+        return Math.round(v * displayMetrics().density);
     }
 
     private void putFront(JSONObject st) throws JSONException {
@@ -2485,7 +2490,7 @@ final class Tools {
      * hides its content). Leaves out the bubble (an overlay) and the system bars, whose clock and network speed always move.
      */
     private String screenPrint() {
-        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        DisplayMetrics dm = displayMetrics();
         StringBuilder b = new StringBuilder();
         Rect r = new Rect();
         for (AccessibilityWindowInfo w : windows()) {
@@ -2831,7 +2836,7 @@ final class Tools {
         if (n != null) {
             n.getBoundsInScreen(r);
         } else {
-            DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            DisplayMetrics dm = displayMetrics();
             r.set(0, (int) (dm.heightPixels * 0.15), dm.widthPixels, (int) (dm.heightPixels * 0.85));
         }
         int cx = r.centerX(), cy = r.centerY();

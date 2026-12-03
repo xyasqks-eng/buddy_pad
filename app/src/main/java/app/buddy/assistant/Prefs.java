@@ -131,6 +131,15 @@ final class Prefs {
         sp(c).edit().putBoolean("bg_mute", on).apply();
     }
 
+    /** Background virtual displays render at lower resolution (~720p / 160 dpi) to cut GPU/RAM usage. On by default. */
+    static boolean backgroundLowRes(Context c) {
+        return sp(c).getBoolean("bg_low_res", true);
+    }
+
+    static void setBackgroundLowRes(Context c, boolean on) {
+        sp(c).edit().putBoolean("bg_low_res", on).apply();
+    }
+
     /** Background mode's helper is started again by Buddy itself after a restart of the phone (see Background.afterRestart). */
     static boolean backgroundRestart(Context c) {
         return sp(c).getBoolean("bg_restart", false);
