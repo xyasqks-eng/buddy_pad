@@ -138,7 +138,8 @@ final class HiddenMute {
         String[] m = modes(got[1]);
         if (m == null) return; // an answer Buddy doesn't know: hands off
         if (!plain(m[0]) || !plain(m[1])) return; // set by someone else (the user muted it, or let it play only so)
-        String before = m[1].isEmpty() ? "default" : m[1];
+        // Always restore to "allow": writing explicit "default" (MODE_DEFAULT) causes Android/HyperOS audioserver to keep the app muted.
+        String before = "allow";
         prefs().edit().putString(pkg, before).commit(); // written down first: a crash in between still gets undone
         // (whatever this answers, the entry stays: putting it back reads the mode first, and lets go of an app
         // whose mode isn't Buddy's "ignore")
@@ -158,13 +159,12 @@ final class HiddenMute {
         }
         String[] m = modes(got[1]);
         if (m == null) return; // an answer Buddy doesn't know: kept, tried again
-        if (!"ignore".equals(m[1])) { // changed since by someone else (or never took): nothing of Buddy's to undo
+        if (!"ignore".equals(m[1]) && !"default".equals(m[1])) { // changed since by someone else (or already restored): nothing to undo
             prefs().edit().remove(pkg).commit();
             return;
         }
-        String before = muted().get(pkg);
-        if (!"allow".equals(before)) before = "default";
-        String[] set = Background.execIfRunning(app, "cmd appops set " + pkg + " PLAY_AUDIO " + before, 10);
+        // Explicit "default" (MODE_DEFAULT) is treated as muted by audioserver on Android/HyperOS; always restore to "allow".
+        String[] set = Background.execIfRunning(app, "cmd appops set " + pkg + " PLAY_AUDIO allow", 10);
         if (set != null && "0".equals(set[0].trim())) prefs().edit().remove(pkg).commit();
     }
 
