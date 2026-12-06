@@ -272,8 +272,6 @@
     <string name="prefs_surface_warm">Warm</string>
     <string name="prefs_surface_neutral">Neutral</string>
     <string name="prefs_surface_black">Black</string>
-    <string name="prefs_surface_obsidian">Obsidian</string>
-    <string name="prefs_surface_alabaster">Alabaster</string>
     <!-- Accent colour names, read aloud by TalkBack for the colour swatches. -->
     <string name="prefs_accent_coral">Coral</string>
     <string name="prefs_accent_ocean">Ocean</string>
@@ -281,7 +279,6 @@
     <string name="prefs_accent_violet">Violet</string>
     <string name="prefs_accent_rose">Rose</string>
     <string name="prefs_accent_amber">Amber</string>
-    <string name="prefs_accent_mono">Mono</string>
 
     <!-- ===== The bubble, its hold menu, chat panel and approval cards (Bubble, RadialMenu, ControlIndicator) ===== -->
 
@@ -3336,38 +3333,4 @@
     <string name="quota_empty_agy">No Antigravity quota yet — tap Refresh ↻</string>
     <string name="quota_empty_other">No %1$s quota record yet (send a message or tap Refresh)</string>
     <string name="quota_window_reset_full">Reset (100%)</string>
-
-    <string name="prism_section_title">Obsidian Prism</string>
-    <string name="prism_enable_title">Obsidian Prism optical UI</string>
-    <string name="prism_enable_sub">Faceted glass surfaces, animated Prism Rim, damped-spring motion, living quota vial, pixel companions, and custom wallpaper.</string>
-    <string name="prism_motion_label">Motion tier</string>
-    <string name="prism_motion_off">Off</string>
-    <string name="prism_motion_subtle">Subtle</string>
-    <string name="prism_motion_standard">Standard</string>
-    <string name="prism_motion_ultra">Ultra</string>
-    <string name="prism_corners_label">Corner style</string>
-    <string name="prism_corners_sharp">Sharp</string>
-    <string name="prism_corners_balanced">Balanced</string>
-    <string name="prism_corners_soft">Soft</string>
-    <string name="prism_vial_title">Living quota vial</string>
-    <string name="prism_vial_sub">Shallow-water physics vial beside the quota badge</string>
-    <string name="prism_mascot_label">Pixel companions &amp; habitat</string>
-    <string name="prism_mascot_off">Off</string>
-    <string name="prism_mascot_auto">Single</string>
-    <string name="prism_mascot_dual">Dual</string>
-    <string name="prism_wallpaper_label">Chat wallpaper</string>
-    <string name="prism_wallpaper_pick">Pick image</string>
-    <string name="prism_wallpaper_change">Change image</string>
-    <string name="prism_wallpaper_clear">Clear</string>
-    <string name="prism_wallpaper_saved">Wallpaper updated</string>
-    <string name="prism_wallpaper_failed">Could not load wallpaper image</string>
-    <string name="prism_wallpaper_scrim_label">Wallpaper scrim</string>
-    <string name="prism_scrim_light">Light</string>
-    <string name="prism_scrim_balanced">Balanced</string>
-    <string name="prism_scrim_deep">Deep</string>
-    <string name="prism_wallpaper_blur_label">Wallpaper blur</string>
-    <string name="prism_blur_none">None</string>
-    <string name="prism_blur_soft">Soft</string>
-    <string name="prism_blur_frosted">Frosted</string>
-    <string name="prism_credit_note">Inspired by RMvdesi/obsidian-prism (GPL-3.0)</string>
 </resources>

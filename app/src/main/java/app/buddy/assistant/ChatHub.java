@@ -585,8 +585,12 @@ final class ChatHub {
     private void failRun(Sessions.Session ses, String why) {
         ses.running = false;
         ses.status = "";
+        synchronized (ses.notes) {
+            ses.notes.clear();
+            ses.noteFiles.clear();
+            ses.noteLinux.clear();
+        }
         if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
-        recoverQueuedDraft(ses);
         String err = lastError(ses);
         add(ses, Bubble.Kind.ERROR, why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err));
         if (ses.outcome == null) ses.outcome = "failed";
@@ -1088,7 +1092,6 @@ final class ChatHub {
                 ses.running = false;
                 ses.status = "";
                 if (!sessions.all.contains(ses)) return; // deleted meanwhile: a line would bring the chat back
-                if (recoverQueuedDraft(ses)) add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_note_not_sent));
                 String stopped = app.getString(R.string.hub_stopped);
                 Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
                 if (last == null || !stopped.equals(last.text)) add(ses, Bubble.Kind.STEP, stopped);
@@ -1303,14 +1306,22 @@ final class ChatHub {
                     }
                     if (left != null || !qFiles.isEmpty() || !qLinux.isEmpty()) {
                         if ("stopped".equals(ses.outcome)) {
-                            saveUnsentDraft(ses, left, qFiles, qLinux);
+                            // Stop means stop: no new run; put notes and queued files back so nothing is lost
+                            if (left != null) ses.unsent = ses.unsent == null ? left : ses.unsent + "\n" + left;
+                            if (!qFiles.isEmpty() || !qLinux.isEmpty()) {
+                                Drafts.Entry curD = Drafts.load(app, ses.id);
+                                List<String> df = new ArrayList<>(curD.files);
+                                for (String f : qFiles) if (!df.contains(f)) df.add(f);
+                                List<String> dl = new ArrayList<>(curD.linux);
+                                for (String lp2 : qLinux) if (!dl.contains(lp2)) dl.add(lp2);
+                                String dt = left != null ? (curD.text.trim().isEmpty() ? left : curD.text + "\n" + left) : curD.text;
+                                Drafts.save(app, ses.id, dt, df, dl, curD.quote);
+                            }
                             add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_note_not_sent));
                         } else {
                             final String msg = left == null ? "" : left;
                             main.post(() -> {
-                                if (sessions.all.contains(ses) && !ses.running) {
-                                sendNoteAsMessage(ses, msg, qFiles, qLinux);
-                            }
+                                if (!ses.running) sendNoteAsMessage(ses, msg, qFiles, qLinux);
                             });
                         }
                     }
@@ -1443,30 +1454,11 @@ final class ChatHub {
         changed();
     }
 
-    /** Move queued input back to its composer when a run ends without delivering it. */
-    private boolean recoverQueuedDraft(Sessions.Session ses) {
-        synchronized (ses.notes) {
-            if (ses.notes.isEmpty() && ses.noteFiles.isEmpty() && ses.noteLinux.isEmpty()) return false;
-            saveUnsentDraft(ses, android.text.TextUtils.join("\n", ses.notes), ses.noteFiles, ses.noteLinux);
-            ses.notes.clear();
-            ses.noteFiles.clear();
-            ses.noteLinux.clear();
-            return true;
-        }
-    }
-
-    private void saveUnsentDraft(Sessions.Session ses, String text, List<String> files, List<String> linux) {
-        Drafts.Entry draft = Drafts.load(app, ses.id);
-        List<String> draftFiles = new ArrayList<>(draft.files);
-        draftFiles.addAll(files);
-        List<String> draftLinux = new ArrayList<>(draft.linux);
-        draftLinux.addAll(linux);
-        String draftText = draft.text;
-        if (text != null && !text.isEmpty()) {
-            draftText = draftText.trim().isEmpty() ? text : draftText + "\n" + text;
-        }
-        Drafts.save(app, ses.id, draftText, draftFiles, draftLinux, draft.quote);
-        ses.unsentDraft = true;
+    /** Notes the user added before stopping this chat, for its message box; taken once (null when none). */
+    String takeUnsent(Sessions.Session ses) {
+        String text = ses.unsent;
+        ses.unsent = null;
+        return text;
     }
 
     /** The newest working chat, or null. */

@@ -116,7 +116,6 @@ final class Bubble implements ChatHub.Listener {
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
-    private PrismDrawables.FacetedCardDrawable padComposerBg;
     private TextView quotaBadge, answerToggleBtn;
     private ImageButton alphaBtn, shotBtn;
     private int bubbleFilterMode; // 0: all, 1: running, 2: pinned
@@ -1223,19 +1222,8 @@ final class Bubble implements ChatHub.Listener {
 
             int cardH = padCardHeight(u);
             // Translucent dark glass cards with crisp hairline border (no full-screen blur)
-            if (Prefs.prismEnabled(svc)) {
-                PrismDrawables.FacetedCardDrawable pBg = new PrismDrawables.FacetedCardDrawable(svc, 0xDE11141D, 22, true, false);
-                pBg.attachTo(panel);
-                panel.setBackground(pBg);
-                padComposerBg = new PrismDrawables.FacetedCardDrawable(svc, 0xE6141824, 24, true, true);
-                padComposerBg.attachTo(composer);
-                padComposerBg.setPrismActive(sessions.current != null && sessions.current.running);
-                composer.setBackground(padComposerBg);
-            } else {
-                padComposerBg = null;
-                panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
-                composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
-            }
+            panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
+            composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
             composer.setMinimumHeight(dp(92));
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(panelW, cardH);
             cardLp.gravity = Gravity.END;
@@ -1390,9 +1378,8 @@ final class Bubble implements ChatHub.Listener {
         badge.setVisibility(View.GONE);
         updateThumb();
         placePanel();
-        if (sessions.current != null) {
-            if (sessions.current.unsentDraft) restoreUnsent(sessions.current);
-            else if (input.length() == 0 && pendingAttachments.isEmpty()) syncOverlayDraftFromDisk(sessions.current.id);
+        if (sessions.current != null && input.length() == 0 && pendingAttachments.isEmpty()) {
+            syncOverlayDraftFromDisk(sessions.current.id);
         }
         // with Back/Home/Recents buttons the keyboard would cover them (it's layered above Buddy's overlay, so
         // above the navigation bar): open it only when the text field is tapped
@@ -1452,7 +1439,6 @@ final class Bubble implements ChatHub.Listener {
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
         removeAnswerWindow();
-        if (padComposerBg != null) padComposerBg.setPrismActive(false);
         root.removeAllViews();
         root.setPaddingRelative(0, 0, 0, 0);
         root.addView(collapsed);
@@ -3343,7 +3329,6 @@ final class Bubble implements ChatHub.Listener {
         int from = Math.max(0, ses.messages.size() - Sessions.PAGE);
         for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) showMessage(m);
         if (log != null && !ses.running) log.finish();
-        if (padComposerBg != null) padComposerBg.setPrismActive(ses.running);
         input.setHint(svc.getString(R.string.bubble_input_hint, ses.brainName()));
         updateViewing();
         refreshStatus();
@@ -3351,8 +3336,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void persistOverlayDraft() {
-        if (restoringDraft || sessions == null || sessions.current == null || input == null
-                || sessions.current.unsentDraft) return;
+        if (restoringDraft || sessions == null || sessions.current == null || input == null) return;
         String id = sessions.current.id;
         Drafts.Entry cur = Drafts.load(svc, id);
         Drafts.save(svc, id, input.getText().toString(), pendingAttachments, cur.linux, cur.quote);
@@ -3376,8 +3360,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void switchOverlayDraft(String chat) {
         if (chat == null || chat.equals(draftChat)) return;
-        Sessions.Session previousChat = draftChat == null ? null : sessions.find(draftChat);
-        if (previousChat != null && !previousChat.unsentDraft) {
+        if (draftChat != null && sessions.find(draftChat) != null) {
             Drafts.Entry prev = Drafts.load(svc, draftChat);
             Drafts.save(svc, draftChat, input.getText().toString(), pendingAttachments, prev.linux, prev.quote);
         }
@@ -3483,11 +3466,14 @@ final class Bubble implements ChatHub.Listener {
         else if (expanded && renderedFor != null && sessions.find(renderedFor.id) != null) restoreUnsent(renderedFor);
     }
 
-    /** Reload queued input that was returned to the shared draft. */
+    /** Notes the user added before pressing Stop go back into the message box, to send or delete. */
     private void restoreUnsent(Sessions.Session ses) {
-        if (ses.running || !ses.unsentDraft) return;
-        ses.unsentDraft = false;
-        syncOverlayDraftFromDisk(ses.id);
+        if (ses.running) return;
+        String text = hub.takeUnsent(ses);
+        if (text == null) return;
+        String now = input.getText().toString();
+        input.setText(now.trim().isEmpty() ? text : now + "\n" + text);
+        input.setSelection(input.length());
     }
 
     /** The chat's earlier messages changed (an edit cut them, issue #44): drawn anew on the next change, not added to. */
@@ -4176,9 +4162,6 @@ final class Bubble implements ChatHub.Listener {
         badge.setVisibility(!expanded && hub.anyUnread() ? View.VISIBLE : View.GONE);
         updateThumb();
         setWorking(!paused && (running || controlling || browsing));
-        if (padComposerBg != null) {
-            padComposerBg.setPrismActive(expanded && sessions != null && sessions.current != null && sessions.current.running);
-        }
         updateHeader();
         if (cardOnly) { // whatever the refresh showed again stays out of the way of the card on its own
             for (int i = 0; i < panel.getChildCount(); i++) {

@@ -28,13 +28,10 @@ final class PillSlider extends View {
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint starPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint prismFacetPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint prismRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF trackRect = new RectF();
     private final RectF fillRect = new RectF();
     private final Path clipPath = new Path();
     private final Path starPath = new Path();
-    private final Path facetPath = new Path();
 
     // Deterministic star layout inside the Ultra pill: {xFrac, yFrac, radiusDp, phase, fourPoint}
     private static final float[][] STARS = {
@@ -191,41 +188,13 @@ final class PillSlider extends View {
         }
         c.drawRoundRect(fillRect, trackR, trackR, fillPaint);
 
-        boolean prismOn = Prefs.prismEnabled(getContext());
-
-        // Starry sparkle + cut-crystal facets overlay when on Ultra
+        // Starry sparkle overlay when on Ultra
         if (ultra) {
             c.save();
             clipPath.reset();
             clipPath.addRoundRect(fillRect, trackR, trackR, Path.Direction.CW);
             c.clipPath(clipPath);
             float fillW = Math.max(1f, fillRect.width() - thumbR * 0.6f);
-            if (prismOn) {
-                // Cut-crystal prism facets + animated diagonal caustic light sweep
-                float sweepFrac = (float) ((shimmerPhase / (Math.PI * 2.0)) % 1.0);
-                float sweepX = fillRect.left + sweepFrac * (fillW + trackH * 1.4f) - trackH * 0.7f;
-                int[] facetColors = {0x1EFFFFFF, 0x1A60A5FA, 0x1AC084FC};
-                for (int i = 0; i < 3; i++) {
-                    float fx = fillRect.left + fillW * (0.14f + i * 0.28f);
-                    facetPath.reset();
-                    facetPath.moveTo(fx, fillRect.top);
-                    facetPath.lineTo(fx + trackH * 0.65f, fillRect.top);
-                    facetPath.lineTo(fx + trackH * 0.15f, fillRect.bottom);
-                    facetPath.lineTo(fx - trackH * 0.35f, fillRect.bottom);
-                    facetPath.close();
-                    prismFacetPaint.setStyle(Paint.Style.FILL);
-                    prismFacetPaint.setColor(facetColors[i]);
-                    c.drawPath(facetPath, prismFacetPaint);
-                }
-                facetPath.reset();
-                facetPath.moveTo(sweepX, fillRect.top);
-                facetPath.lineTo(sweepX + trackH * 0.45f, fillRect.top);
-                facetPath.lineTo(sweepX + trackH * 0.05f, fillRect.bottom);
-                facetPath.lineTo(sweepX - trackH * 0.40f, fillRect.bottom);
-                facetPath.close();
-                prismFacetPaint.setColor(0x2EFFFFFF);
-                c.drawPath(facetPath, prismFacetPaint);
-            }
             float density = getResources().getDisplayMetrics().density;
             for (float[] s : STARS) {
                 float sx = fillRect.left + s[0] * fillW;
@@ -240,28 +209,8 @@ final class PillSlider extends View {
                     c.drawCircle(sx, sy, r, starPaint);
                 }
             }
-            if (prismOn) {
-                prismRimPaint.setStyle(Paint.Style.STROKE);
-                prismRimPaint.setStrokeWidth(Math.max(1f, density));
-                prismRimPaint.setColor(0x44FFFFFF);
-                c.drawRoundRect(fillRect, trackR, trackR, prismRimPaint);
-            }
             c.restore();
         } else {
-            if (prismOn) {
-                c.save();
-                clipPath.reset();
-                clipPath.addRoundRect(fillRect, trackR, trackR, Path.Direction.CW);
-                c.clipPath(clipPath);
-                prismFacetPaint.setStyle(Paint.Style.FILL);
-                prismFacetPaint.setColor(0x22FFFFFF);
-                c.drawRect(fillRect.left, fillRect.top, fillRect.right, fillRect.top + trackH * 0.38f, prismFacetPaint);
-                prismRimPaint.setStyle(Paint.Style.STROKE);
-                prismRimPaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
-                prismRimPaint.setColor(0x33FFFFFF);
-                c.drawRoundRect(fillRect, trackR, trackR, prismRimPaint);
-                c.restore();
-            }
             // Subtle step dots on track for standard levels
             float dotR = Ui.dp(getContext(), 2);
             for (int i = 0; i < steps; i++) {

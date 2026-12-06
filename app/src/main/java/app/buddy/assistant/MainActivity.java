@@ -237,18 +237,9 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         }
         String qb = QuotaSheet.badgeText(this, Prefs.backend(this));
         if (qb != null) {
-            if (Prefs.prismEnabled(this) && Prefs.prismVial(this)) {
-                PrismVialView vial = new PrismVialView(this, false);
-                vial.setPercent(Usage.bestRemaining(this, Prefs.backend(this)));
-                vial.setOnClickListener(v -> QuotaSheet.show(this, Prefs.backend(this), this::render));
-                LinearLayout.LayoutParams vlp = wrap();
-                vlp.setMarginEnd(dp(this, 6));
-                top.addView(vial, vlp);
-            }
             TextView qBadge = QuotaSheet.makeBadge(this);
             qBadge.setText(qb);
             qBadge.setOnClickListener(v -> QuotaSheet.show(this, Prefs.backend(this), this::render));
-            PrismMotion.attachPressSpring(qBadge);
             LinearLayout.LayoutParams qbp = wrap();
             qbp.setMarginEnd(dp(this, 6));
             top.addView(qBadge, qbp);

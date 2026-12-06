@@ -172,8 +172,8 @@ final class Sessions {
         final List<String> notes = new ArrayList<>();
         final List<String> noteFiles = new ArrayList<>();
         final List<String> noteLinux = new ArrayList<>();
-        /** The active composer should reload a draft updated after an undelivered follow-up. */
-        boolean unsentDraft;
+        /** Notes the agent never got because the user stopped it: put back into the message box (main thread). */
+        String unsent;
         /**
          * "Allowed without asking": apps where this chat's routine approvals go ahead on their own until its run ends
          * (see Guard.runRule). Never saved, so a restart forgets them; except in a chat with a schedule, which keeps

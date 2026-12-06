@@ -328,41 +328,6 @@ final class Usage {
         return max;
     }
 
-    /** Tightest (minimum) remaining quota percentage (0..100) across active windows for agent, or -1 if unknown. */
-    static int tightestRemaining(Context c, String agent) {
-        if (c == null || !reports(agent)) return -1;
-        SharedPreferences p = sp(c, agent);
-        if (!p.contains("at") || !emailMatches(p, agent)) return -1;
-        if ("agy".equals(agent)) {
-            int min = 101;
-            for (String k : new String[]{"gemini_5h", "gemini_week", "claude_5h", "claude_week"}) {
-                int v = p.getInt(k, -1);
-                if (v >= 0) min = Math.min(min, Math.max(0, Math.min(100, v)));
-            }
-            return min <= 100 ? min : -1;
-        }
-        long now = System.currentTimeMillis();
-        int min = 101;
-        for (String w : new String[]{FIVE, WEEK}) {
-            if (!p.contains(w)) continue;
-            long reset = p.getLong(w + "_reset", 0);
-            int rem = (reset > 0 && reset < now) ? 100 : Math.max(0, Math.min(100, 100 - p.getInt(w, 0)));
-            min = Math.min(min, rem);
-        }
-        return min <= 100 ? min : -1;
-    }
-
-    /** Best available remaining quota percentage across preferredBackend then agy/codex/claude, or -1. */
-    static int bestRemaining(Context c, String preferredBackend) {
-        int r = tightestRemaining(c, preferredBackend);
-        if (r >= 0) return r;
-        for (String a : new String[]{"agy", "codex", "claude"}) {
-            r = tightestRemaining(c, a);
-            if (r >= 0) return r;
-        }
-        return -1;
-    }
-
     private static String text(Context c, String agent, boolean brief) {
         if (!reports(agent)) return null;
         SharedPreferences p = sp(c, agent);
