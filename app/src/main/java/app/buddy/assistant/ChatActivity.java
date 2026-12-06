@@ -39,6 +39,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private ScrollView scroll;
     private TextView title, chipText, stripText;
     private TextView quotaBadge;
+    private PrismVialView quotaVial;
+    private PrismMascotBar mascotBar;
+    private PrismDrawables.FacetedCardDrawable pillBg, stripBg;
+    private ImageView wallpaperView;
+    private View wallpaperScrim;
+    private boolean hasWallpaper;
     /** The Linux tools chip beside the model chip. */
     private LinearLayout linux;
     private LinearLayout agentChip;
@@ -84,6 +90,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private boolean resumed;
     private boolean restoringDraft;
     private FrameLayout outerFrame;
+    private FrameLayout chatLayer;
     private LinearLayout chatRoot;
     private FrameLayout sidebarHost;
     private FrameLayout drawerScrim;
@@ -132,8 +139,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         int chatW = getResources().getDisplayMetrics().widthPixels - (wideMode ? dp(this, 276) : 0);
         maxBubble = (int) (Math.max(dp(this, 260), chatW) * 0.82f);
 
+        hasWallpaper = Prefs.prismEnabled(this) && PrismWallpaper.hasWallpaper(this);
         LinearLayout root = column(this);
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(hasWallpaper ? android.graphics.Color.TRANSPARENT : BG);
         chatRoot = root;
 
         // app bar
@@ -211,8 +219,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         cp.topMargin = dp(this, 3);
         titles.addView(chips, cp);
         top.addView(titles, weight1());
+        if (Prefs.prismEnabled(this) && Prefs.prismVial(this)) {
+            quotaVial = new PrismVialView(this, false);
+            quotaVial.setPercent(Usage.bestRemaining(this, ses != null ? ses.backend : Prefs.backend(this)));
+            quotaVial.setOnClickListener(v -> QuotaSheet.show(this, ses != null ? ses.backend : Prefs.backend(this), this::refresh));
+            LinearLayout.LayoutParams vlp = wrap();
+            vlp.setMarginEnd(dp(this, 6));
+            top.addView(quotaVial, vlp);
+        }
         quotaBadge = QuotaSheet.makeBadge(this);
         quotaBadge.setOnClickListener(v -> QuotaSheet.show(this, ses != null ? ses.backend : Prefs.backend(this), this::refresh));
+        PrismMotion.attachPressSpring(quotaBadge);
         LinearLayout.LayoutParams quotaBadgeLp = wrap();
         quotaBadgeLp.setMarginEnd(dp(this, 4));
         top.addView(quotaBadge, quotaBadgeLp);
@@ -259,7 +276,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // running strip
         strip = row(this);
         strip.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 6), dp(this, 6));
-        strip.setBackground(rounded(this, CARD, 12));
+        android.graphics.drawable.Drawable sb = PrismDrawables.glassCard(this, CARD, 14, hasWallpaper, true);
+        if (sb instanceof PrismDrawables.FacetedCardDrawable) {
+            stripBg = (PrismDrawables.FacetedCardDrawable) sb;
+            stripBg.attachTo(strip);
+        }
+        strip.setBackground(sb);
         ProgressBar sp = spinner(this, 16);
         strip.addView(sp);
         stripText = single(monoText(this, "", 12, ACCENT_TEXT));
@@ -420,6 +442,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         chipText = (TextView) chip.getChildAt(0);
         modelChipView = chip;
         chip.setOnClickListener(v -> chooseModel());
+        PrismMotion.attachPressSpring(chip);
         FrameLayout chipBox = new FrameLayout(this);
         chipBox.addView(chip, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START));
@@ -427,7 +450,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         cbp.setMarginStart(dp(this, 2));
         cbp.setMarginEnd(dp(this, 6));
         bar.addView(chipBox, cbp);
-        pill.setBackground(outlined(this, CARD, 28, LINE, 1));
+        android.graphics.drawable.Drawable pb = PrismDrawables.glassCard(this, CARD, 26, hasWallpaper, true);
+        if (pb instanceof PrismDrawables.FacetedCardDrawable) {
+            pillBg = (PrismDrawables.FacetedCardDrawable) pb;
+            pillBg.attachTo(pill);
+        }
+        pill.setBackground(pb);
         RichEditText field = new RichEditText(this);
         field.onImages(this::addFiles); // pasted, or from the keyboard's clipboard (issue #6)
         field.setEnterSends(true);
@@ -490,6 +518,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         send.setContentDescription(getString(R.string.chat_send));
         send.setScaleType(ImageView.ScaleType.CENTER);
         send.setOnClickListener(v -> send());
+        PrismMotion.attachPressSpring(send);
         LinearLayout.LayoutParams snp = new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40));
         snp.setMarginStart(dp(this, 4));
         bar.addView(send, snp);
@@ -524,6 +553,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         hp.gravity = Gravity.END;
         hp.setMarginEnd(dp(this, 16));
         root.addView(liveHint, hp);
+        if (Prefs.prismEnabled(this) && !"off".equals(Prefs.prismMascot(this))) {
+            mascotBar = new PrismMascotBar(this);
+            mascotBar.setState(ses.backend, ses.running);
+            LinearLayout.LayoutParams mlp = full();
+            mlp.leftMargin = mlp.rightMargin = dp(this, 12);
+            mlp.topMargin = dp(this, 2);
+            root.addView(mascotBar, mlp);
+        }
         root.addView(pill, pp);
         voiceBar = new VoiceBar(this, new VoiceBar.Actions() {
             @Override
@@ -656,7 +693,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         chatSplit = new LinearLayout(this);
         chatSplit.setOrientation(LinearLayout.HORIZONTAL);
-        chatSplit.addView(root, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        chatLayer = new FrameLayout(this);
+        wallpaperView = new ImageView(this);
+        wallpaperScrim = new View(this);
+        PrismWallpaper.applyTo(this, wallpaperView, wallpaperScrim);
+        chatLayer.addView(wallpaperView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        chatLayer.addView(wallpaperScrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        chatLayer.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        chatSplit.addView(chatLayer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         addWorkspacePane(chatSplit);
         split.addView(chatSplit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
 
@@ -1592,9 +1639,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         modelOverlay = scrim;
         paintModelChipText();
 
-        card.setAlpha(0f);
-        card.setTranslationY(dp(this, 10));
-        card.animate().alpha(1f).translationY(0f).setDuration(150).start();
+        PrismMotion.popIn(card);
     }
 
     private void dismissModelPopup() {
@@ -3575,6 +3620,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         String qb = QuotaSheet.badgeText(this, ses.backend);
         quotaBadge.setText(qb != null ? qb : "");
         quotaBadge.setVisibility(qb == null ? View.GONE : View.VISIBLE);
+        if (quotaVial != null) {
+            quotaVial.setVisibility(qb == null ? View.GONE : View.VISIBLE);
+            quotaVial.setPercent(Usage.bestRemaining(this, ses.backend));
+            quotaVial.setStreaming(ses.running);
+        }
+        if (mascotBar != null) mascotBar.setState(ses.backend, ses.running);
+        if (pillBg != null) pillBg.setPrismActive(ses.running);
+        if (stripBg != null) stripBg.setPrismActive(ses.running);
         if (linux != null) paintLinuxChip(this, linux, ses.dev);
         if (approvals != null) {
             approvals.setVisibility(hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
@@ -4744,11 +4797,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         int n;
         boolean open, live, userToggled;
         View lastMark;
+        PrismDrawables.FacetedCardDrawable logBg;
         /** The header's mark: a spinner while the run works, a check once it's done (as each step's). */
         final FrameLayout headMark = new FrameLayout(ChatActivity.this);
 
         ToolLog() {
-            view.setBackground(rounded(ChatActivity.this, CARD, 16));
+            android.graphics.drawable.Drawable bg = PrismDrawables.glassCard(ChatActivity.this, CARD, 16, hasWallpaper, true);
+            if (bg instanceof PrismDrawables.FacetedCardDrawable) {
+                logBg = (PrismDrawables.FacetedCardDrawable) bg;
+                logBg.attachTo(view);
+            }
+            view.setBackground(bg);
             view.setClipToOutline(true);
             LinearLayout head = row(ChatActivity.this);
             head.setBackgroundResource(ripple(ChatActivity.this, false));
@@ -4857,6 +4916,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         void setLive(boolean on) {
             if (live == on) return;
             live = on;
+            if (logBg != null) logBg.setPrismActive(on);
             paintLast();
             paintHead();
             if (!userToggled) setOpen(on);
@@ -4870,7 +4930,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         void setOpen(boolean o) {
             open = o;
             rows.setVisibility(o ? View.VISIBLE : View.GONE);
-            chevron.setImageResource(o ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
+            if (Prefs.prismEnabled(ChatActivity.this)) {
+                chevron.setImageResource(R.drawable.ms_expand_more);
+                PrismMotion.rotateSpring(chevron, o ? 180f : 0f);
+            } else {
+                chevron.setImageResource(o ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
+            }
         }
     }
 
@@ -5213,19 +5278,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         workspaceCanSplit = paneW > 0;
         boolean fullPane = workspaceOpen && (workspaceExpanded || !workspaceCanSplit);
 
-        chatRoot.setVisibility(fullPane ? View.GONE : View.VISIBLE);
+        View chatPane = chatLayer != null ? chatLayer : chatRoot;
+        chatPane.setVisibility(fullPane ? View.GONE : View.VISIBLE);
         if (fullPane) {
-            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
+            chatPane.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT));
             workspaceDivider.setVisibility(View.GONE);
             workspacePanel.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
             workspacePanel.setVisibility(View.VISIBLE);
         } else if (workspaceOpen) {
-            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            chatPane.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
             workspaceDivider.setVisibility(View.VISIBLE);
             workspacePanel.setLayoutParams(new LinearLayout.LayoutParams(paneW, LinearLayout.LayoutParams.MATCH_PARENT));
             workspacePanel.setVisibility(View.VISIBLE);
         } else {
-            chatRoot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            chatPane.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
             workspaceDivider.setVisibility(View.GONE);
             workspacePanel.setVisibility(View.GONE);
         }

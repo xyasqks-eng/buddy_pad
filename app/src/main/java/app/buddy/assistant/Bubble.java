@@ -116,6 +116,7 @@ final class Bubble implements ChatHub.Listener {
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
+    private PrismDrawables.FacetedCardDrawable padPanelBg, padComposerBg;
     private TextView quotaBadge, answerToggleBtn;
     private ImageButton alphaBtn, shotBtn;
     private int bubbleFilterMode; // 0: all, 1: running, 2: pinned
@@ -1222,8 +1223,26 @@ final class Bubble implements ChatHub.Listener {
 
             int cardH = padCardHeight(u);
             // Translucent dark glass cards with crisp hairline border (no full-screen blur)
-            panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
-            composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
+            if (padPanelBg != null) {
+                padPanelBg.detach();
+                padPanelBg = null;
+            }
+            if (padComposerBg != null) {
+                padComposerBg.detach();
+                padComposerBg = null;
+            }
+            if (Prefs.prismEnabled(svc)) {
+                padPanelBg = new PrismDrawables.FacetedCardDrawable(svc, 0xDE11141D, 22, true, false);
+                padPanelBg.attachTo(panel);
+                panel.setBackground(padPanelBg);
+                padComposerBg = new PrismDrawables.FacetedCardDrawable(svc, 0xE6141824, 24, true, true);
+                padComposerBg.attachTo(composer);
+                padComposerBg.setPrismActive(sessions.current != null && sessions.current.running);
+                composer.setBackground(padComposerBg);
+            } else {
+                panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
+                composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
+            }
             composer.setMinimumHeight(dp(92));
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(panelW, cardH);
             cardLp.gravity = Gravity.END;
@@ -1439,6 +1458,7 @@ final class Bubble implements ChatHub.Listener {
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
         removeAnswerWindow();
+        if (padComposerBg != null) padComposerBg.setPrismActive(false);
         root.removeAllViews();
         root.setPaddingRelative(0, 0, 0, 0);
         root.addView(collapsed);
@@ -3329,6 +3349,7 @@ final class Bubble implements ChatHub.Listener {
         int from = Math.max(0, ses.messages.size() - Sessions.PAGE);
         for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) showMessage(m);
         if (log != null && !ses.running) log.finish();
+        if (padComposerBg != null) padComposerBg.setPrismActive(ses.running);
         input.setHint(svc.getString(R.string.bubble_input_hint, ses.brainName()));
         updateViewing();
         refreshStatus();
@@ -4162,6 +4183,9 @@ final class Bubble implements ChatHub.Listener {
         badge.setVisibility(!expanded && hub.anyUnread() ? View.VISIBLE : View.GONE);
         updateThumb();
         setWorking(!paused && (running || controlling || browsing));
+        if (padComposerBg != null) {
+            padComposerBg.setPrismActive(expanded && sessions != null && sessions.current != null && sessions.current.running);
+        }
         updateHeader();
         if (cardOnly) { // whatever the refresh showed again stays out of the way of the card on its own
             for (int i = 0; i < panel.getChildCount(); i++) {

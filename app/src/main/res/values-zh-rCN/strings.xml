@@ -254,6 +254,8 @@
     <string name="prefs_surface_warm">暖色</string>
     <string name="prefs_surface_neutral">中性</string>
     <string name="prefs_surface_black">纯黑</string>
+    <string name="prefs_surface_obsidian">曜石流光</string>
+    <string name="prefs_surface_alabaster">雪花石膏</string>
     <!-- Accent colour names, read aloud by TalkBack for the colour swatches. -->
     <string name="prefs_accent_coral">珊瑚色</string>
     <string name="prefs_accent_ocean">海洋蓝</string>
@@ -261,6 +263,7 @@
     <string name="prefs_accent_violet">紫罗兰</string>
     <string name="prefs_accent_rose">玫瑰红</string>
     <string name="prefs_accent_amber">琥珀色</string>
+    <string name="prefs_accent_mono">石墨单色</string>
 
     <!-- ===== The bubble, its hold menu, chat panel and approval cards (Bubble, RadialMenu, ControlIndicator) ===== -->
 
@@ -3031,4 +3034,38 @@
     <string name="quota_empty_agy">暂未获取到反重力额度数据，请点击右上角「刷新 ↻」重试</string>
     <string name="quota_empty_other">暂无 %1$s 额度记录（发送一条消息或点刷新同步）</string>
     <string name="quota_window_reset_full">已重置（满额）</string>
+
+    <string name="prism_section_title">Obsidian Prism 光学套件</string>
+    <string name="prism_enable_title">启用 Obsidian Prism 视觉套件</string>
+    <string name="prism_enable_sub">曜石玻璃切面、流光环绕边框、阻尼弹簧动效、浅水额度瓶、像素小宠与自定义壁纸。</string>
+    <string name="prism_motion_label">动效等级</string>
+    <string name="prism_motion_off">关闭</string>
+    <string name="prism_motion_subtle">轻柔</string>
+    <string name="prism_motion_standard">标准</string>
+    <string name="prism_motion_ultra">灵动</string>
+    <string name="prism_corners_label">圆角风格</string>
+    <string name="prism_corners_sharp">利落</string>
+    <string name="prism_corners_balanced">均衡</string>
+    <string name="prism_corners_soft">柔和</string>
+    <string name="prism_vial_title">浅水额度瓶</string>
+    <string name="prism_vial_sub">在额度角标旁显示带物理晃动的浅水容量瓶</string>
+    <string name="prism_mascot_label">像素小宠与昼夜摆件</string>
+    <string name="prism_mascot_off">关闭</string>
+    <string name="prism_mascot_auto">单宠</string>
+    <string name="prism_mascot_dual">双宠叠叠乐</string>
+    <string name="prism_wallpaper_label">聊天背景壁纸</string>
+    <string name="prism_wallpaper_pick">选择壁纸</string>
+    <string name="prism_wallpaper_change">更换壁纸</string>
+    <string name="prism_wallpaper_clear">清除</string>
+    <string name="prism_wallpaper_saved">壁纸已更新</string>
+    <string name="prism_wallpaper_failed">壁纸图片读取失败</string>
+    <string name="prism_wallpaper_scrim_label">壁纸遮罩浓度</string>
+    <string name="prism_scrim_light">通透</string>
+    <string name="prism_scrim_balanced">均衡</string>
+    <string name="prism_scrim_deep">深邃</string>
+    <string name="prism_wallpaper_blur_label">壁纸模糊度</string>
+    <string name="prism_blur_none">原图</string>
+    <string name="prism_blur_soft">轻度模糊</string>
+    <string name="prism_blur_frosted">毛玻璃</string>
+    <string name="prism_credit_note">视觉与动效灵感源自 RMvdesi/obsidian-prism (GPL-3.0)</string>
 </resources>
