@@ -74,7 +74,10 @@ final class ModelEffortCard extends FrameLayout {
         return Ui.dp(ctx, v);
     }
 
-    private GradientDrawable cardBg() {
+    private android.graphics.drawable.Drawable cardBg() {
+        if (Prefs.prismEnabled(ctx)) {
+            return PrismDrawables.card(ctx, dark ? 0xF5151822 : 0xF8FFFFFF, 20, false);
+        }
         GradientDrawable d = new GradientDrawable();
         d.setColor(dark ? 0xFC242529 : 0xFDFFFFFF);
         d.setCornerRadius(dp(20));

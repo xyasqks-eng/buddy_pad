@@ -1225,4 +1225,75 @@ final class Prefs {
     static void setWaiting(Context c, String json) {
         sp(c).edit().putString("waiting", json).apply();
     }
+
+    // ------------------------------------------------------------------ Obsidian Prism UI suite
+
+    static boolean prismEnabled(Context c) {
+        return sp(c).getBoolean("prism_enabled", true);
+    }
+
+    static void setPrismEnabled(Context c, boolean on) {
+        sp(c).edit().putBoolean("prism_enabled", on).apply();
+    }
+
+    /** "off", "subtle", "standard", or "ultra". */
+    static String prismMotion(Context c) {
+        return sp(c).getString("prism_motion", "standard");
+    }
+
+    static void setPrismMotion(Context c, String tier) {
+        sp(c).edit().putString("prism_motion", tier).apply();
+    }
+
+    /** "sharp", "balanced", or "soft". */
+    static String prismCorners(Context c) {
+        return sp(c).getString("prism_corners", "balanced");
+    }
+
+    static void setPrismCorners(Context c, String corners) {
+        sp(c).edit().putString("prism_corners", corners).apply();
+    }
+
+    static boolean prismVial(Context c) {
+        return sp(c).getBoolean("prism_vial", true);
+    }
+
+    static void setPrismVial(Context c, boolean on) {
+        sp(c).edit().putBoolean("prism_vial", on).apply();
+    }
+
+    /** "off", "auto", or "dual". */
+    static String prismMascot(Context c) {
+        return sp(c).getString("prism_mascot", "dual");
+    }
+
+    static void setPrismMascot(Context c, String mode) {
+        sp(c).edit().putString("prism_mascot", mode).apply();
+    }
+
+    static int prismWallpaperRev(Context c) {
+        return sp(c).getInt("prism_wp_rev", 0);
+    }
+
+    static void bumpPrismWallpaperRev(Context c) {
+        sp(c).edit().putInt("prism_wp_rev", prismWallpaperRev(c) + 1).apply();
+    }
+
+    /** "light", "balanced", or "deep". */
+    static String prismWallpaperScrim(Context c) {
+        return sp(c).getString("prism_wp_scrim", "balanced");
+    }
+
+    static void setPrismWallpaperScrim(Context c, String scrim) {
+        sp(c).edit().putString("prism_wp_scrim", scrim).apply();
+    }
+
+    /** "none", "soft", or "frosted". */
+    static String prismWallpaperBlur(Context c) {
+        return sp(c).getString("prism_wp_blur", "soft");
+    }
+
+    static void setPrismWallpaperBlur(Context c, String blur) {
+        sp(c).edit().putString("prism_wp_blur", blur).apply();
+    }
 }

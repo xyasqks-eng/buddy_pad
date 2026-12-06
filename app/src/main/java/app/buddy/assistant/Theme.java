@@ -15,8 +15,12 @@ final class Theme {
     static final String[][] ACCENTS = {
             {"#D97757", "Coral"}, {"#4F8BFF", "Ocean"}, {"#3FB98A", "Mint"},
             {"#9A7CFF", "Violet"}, {"#E5678F", "Rose"}, {"#E0A43A", "Amber"},
+            {"#B8BECB", "Mono"},
     };
-    static final String[][] SURFACES = {{"warm", "Warm"}, {"neutral", "Neutral"}, {"black", "Black"}};
+    static final String[][] SURFACES = {
+            {"warm", "Warm"}, {"neutral", "Neutral"}, {"black", "Black"},
+            {"obsidian", "Obsidian"}, {"alabaster", "Alabaster"}
+    };
     static final String[][] MODES = {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}};
 
     private static String applied = "";
@@ -27,12 +31,13 @@ final class Theme {
     /** {@link #ACCENTS} with the colour names in the user's language (the labels above are English). */
     static String[][] accents(Context c) {
         return labeled(c, ACCENTS, R.string.prefs_accent_coral, R.string.prefs_accent_ocean, R.string.prefs_accent_mint,
-                R.string.prefs_accent_violet, R.string.prefs_accent_rose, R.string.prefs_accent_amber);
+                R.string.prefs_accent_violet, R.string.prefs_accent_rose, R.string.prefs_accent_amber, R.string.prefs_accent_mono);
     }
 
     /** {@link #SURFACES} with labels in the user's language. */
     static String[][] surfaces(Context c) {
-        return labeled(c, SURFACES, R.string.prefs_surface_warm, R.string.prefs_surface_neutral, R.string.prefs_surface_black);
+        return labeled(c, SURFACES, R.string.prefs_surface_warm, R.string.prefs_surface_neutral, R.string.prefs_surface_black,
+                R.string.prefs_surface_obsidian, R.string.prefs_surface_alabaster);
     }
 
     /** {@link #MODES} with labels in the user's language. */
@@ -60,7 +65,15 @@ final class Theme {
         boolean dark = isDark(c);
         int accent = Prefs.accent(c);
         String surface = Prefs.surface(c);
-        String key = dark + "|" + accent + "|" + surface;
+        String key = dark + "|" + accent + "|" + surface
+                + "|" + Prefs.prismEnabled(c)
+                + "|" + Prefs.prismMotion(c)
+                + "|" + Prefs.prismCorners(c)
+                + "|" + Prefs.prismVial(c)
+                + "|" + Prefs.prismMascot(c)
+                + "|" + Prefs.prismWallpaperRev(c)
+                + "|" + Prefs.prismWallpaperScrim(c)
+                + "|" + Prefs.prismWallpaperBlur(c);
         if (key.equals(applied)) return false;
         applied = key;
 
@@ -69,25 +82,59 @@ final class Theme {
             switch (surface) {
                 case "neutral":
                     set(0xFF121212, 0xFF1D1D1C, 0xFF2A2A29, 0xFF242423, 0xFF0B0B0B);
+                    Ui.TEXT = 0xFFF3EFE8;
+                    Ui.TEXT2 = 0xFFC9C3B9;
+                    Ui.MUTED = 0xFFA39D93;
                     break;
                 case "black":
                     set(0xFF000000, 0xFF151413, 0xFF262420, 0xFF1C1B19, 0xFF000000);
+                    Ui.TEXT = 0xFFF3EFE8;
+                    Ui.TEXT2 = 0xFFC9C3B9;
+                    Ui.MUTED = 0xFFA39D93;
+                    break;
+                case "obsidian":
+                    set(0xFF0E0E11, 0xFF141720, 0xFF1D2230, 0xFF12151E, 0xFF08090C);
+                    Ui.TEXT = 0xFFF2F3F7;
+                    Ui.TEXT2 = 0xFFB6BCCB;
+                    Ui.MUTED = 0xFF8A92A6;
+                    break;
+                case "alabaster": // Warm Charcoal dark
+                    set(0xFF141413, 0xFF1D1C1A, 0xFF282623, 0xFF181715, 0xFF0C0C0B);
+                    Ui.TEXT = 0xFFF3EFE8;
+                    Ui.TEXT2 = 0xFFC9C3B9;
+                    Ui.MUTED = 0xFFA39D93;
                     break;
                 default: // warm, the original tone
                     set(0xFF121110, 0xFF1D1B19, 0xFF2A2724, 0xFF24221F, 0xFF0F0E0D);
+                    Ui.TEXT = 0xFFF3EFE8;
+                    Ui.TEXT2 = 0xFFC9C3B9;
+                    Ui.MUTED = 0xFFA39D93;
             }
-            Ui.TEXT = 0xFFF3EFE8;
-            Ui.TEXT2 = 0xFFC9C3B9;
-            Ui.MUTED = 0xFFA39D93;
             Ui.OK = 0xFF5CC08A;
             Ui.ERR = 0xFFF0A090;
             Ui.USER = blend(accent, Ui.BG, 0.32f);
         } else {
-            if ("neutral".equals(surface)) set(0xFFF4F4F3, 0xFFFFFFFF, 0xFFEAEAE8, 0xFFFFFFFF, 0xFF1C1C1C);
-            else set(0xFFF6F2EC, 0xFFFFFFFF, 0xFFEEE7DE, 0xFFFFFFFF, 0xFF24211E);
-            Ui.TEXT = 0xFF1F1B17;
-            Ui.TEXT2 = 0xFF4A443D;
-            Ui.MUTED = 0xFF6B635A;
+            if ("neutral".equals(surface)) {
+                set(0xFFF4F4F3, 0xFFFFFFFF, 0xFFEAEAE8, 0xFFFFFFFF, 0xFF1C1C1C);
+                Ui.TEXT = 0xFF1F1B17;
+                Ui.TEXT2 = 0xFF4A443D;
+                Ui.MUTED = 0xFF6B635A;
+            } else if ("obsidian".equals(surface)) { // Daylight Crystal
+                set(0xFFF4F7FB, 0xFFFFFFFF, 0xFFE8EEF6, 0xFFFFFFFF, 0xFF0D0F14);
+                Ui.TEXT = 0xFF0F172A;
+                Ui.TEXT2 = 0xFF334155;
+                Ui.MUTED = 0xFF64748B;
+            } else if ("alabaster".equals(surface)) { // Warm Alabaster
+                set(0xFFF6F4EE, 0xFFFFFEFC, 0xFFEBE6DC, 0xFFFFFFFF, 0xFF10100F);
+                Ui.TEXT = 0xFF1F1B17;
+                Ui.TEXT2 = 0xFF4A443D;
+                Ui.MUTED = 0xFF6B635A;
+            } else {
+                set(0xFFF6F2EC, 0xFFFFFFFF, 0xFFEEE7DE, 0xFFFFFFFF, 0xFF24211E);
+                Ui.TEXT = 0xFF1F1B17;
+                Ui.TEXT2 = 0xFF4A443D;
+                Ui.MUTED = 0xFF6B635A;
+            }
             Ui.OK = 0xFF2F9E66;
             Ui.ERR = 0xFFC5483A;
             Ui.USER = blend(accent, Ui.CARD, 0.22f);

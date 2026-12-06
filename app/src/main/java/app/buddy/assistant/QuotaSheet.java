@@ -103,9 +103,18 @@ final class QuotaSheet {
             body.removeAllViews();
             final String curAgent = activeAgent[0];
             boolean loading = "agy".equals(curAgent) && Usage.isAgyRefreshing();
+            boolean prismOn = Prefs.prismEnabled(act);
 
             LinearLayout headerRow = Ui.row(act);
             headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            if (prismOn) {
+                PrismVialView heroVial = new PrismVialView(act, true);
+                heroVial.setPercent(Usage.tightestRemaining(act, curAgent));
+                heroVial.setStreaming(loading);
+                LinearLayout.LayoutParams vlp = Ui.wrap();
+                vlp.setMarginEnd(Ui.dp(act, 12));
+                headerRow.addView(heroVial, vlp);
+            }
             LinearLayout titleCol = Ui.column(act);
             titleCol.addView(Ui.title(act, act.getString(R.string.quota_sheet_title), 18));
             TextView sub = Ui.text(act, act.getString(loading ? R.string.quota_sheet_syncing : R.string.quota_sheet_sub),
@@ -188,7 +197,9 @@ final class QuotaSheet {
                 if (!grp.equals(lastGroup)) {
                     lastGroup = grp;
                     card = Ui.column(act);
-                    card.setBackground(Ui.outlined(act, Ui.CARD, 16, Ui.OUTLINE, 1));
+                    card.setBackground(prismOn
+                            ? PrismDrawables.card(act, Ui.CARD, 16, false)
+                            : Ui.outlined(act, Ui.CARD, 16, Ui.OUTLINE, 1));
                     card.setPaddingRelative(Ui.dp(act, 14), Ui.dp(act, 12), Ui.dp(act, 14), Ui.dp(act, 6));
                     TextView gh = Ui.title(act, grp, 13);
                     gh.setTextColor(Ui.MUTED);
@@ -215,7 +226,15 @@ final class QuotaSheet {
                 fill.setBackground(Ui.rounded(act, barColor, 5));
                 LinearLayout barRow = Ui.row(act);
                 int bh = Ui.dp(act, 8);
-                if (clamped > 0) barRow.addView(fill, new LinearLayout.LayoutParams(0, bh, clamped));
+                if (clamped > 0) {
+                    barRow.addView(fill, new LinearLayout.LayoutParams(0, bh, clamped));
+                    if (prismOn && !"off".equals(Prefs.prismMotion(act))) {
+                        fill.setPivotX(0f);
+                        fill.setScaleX(0.05f);
+                        PrismMotion.SolvedSpring s = PrismMotion.solve(PrismMotion.GENTLE);
+                        fill.animate().scaleX(1f).setDuration(s.durationMs).setInterpolator(s.interpolator).start();
+                    }
+                }
                 if (clamped < 100) barRow.addView(new View(act), new LinearLayout.LayoutParams(0, bh, 100 - clamped));
                 track.addView(barRow, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, bh));
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, bh);

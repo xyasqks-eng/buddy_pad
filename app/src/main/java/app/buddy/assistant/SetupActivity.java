@@ -143,7 +143,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     }
 
     /** Appearance changed on this screen: restyle everything in place, keeping the scroll position. */
-    private static final int REQ_FACE = 1;
+    private static final int REQ_FACE = 1, REQ_WALLPAPER = 2;
 
     private void pickFace() {
         try {
@@ -154,11 +154,32 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         }
     }
 
+    private void pickWallpaper() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE), REQ_WALLPAPER);
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.chat_no_app_for_action, Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != REQ_FACE || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (code == REQ_WALLPAPER) {
+            new Thread(() -> {
+                boolean ok = PrismWallpaper.saveFromUri(this, uri);
+                runOnUiThread(() -> {
+                    Toast.makeText(this, ok ? R.string.prism_wallpaper_saved : R.string.prism_wallpaper_failed,
+                            Toast.LENGTH_SHORT).show();
+                    if (ok) themeChanged();
+                });
+            }).start();
+            return;
+        }
+        if (code != REQ_FACE) return;
         new Thread(() -> {
             boolean ok, big = false;
             try {
@@ -488,6 +509,101 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             ap.addView(text(this, getString(R.string.setup_face_anim_note), 13, MUTED), topGap(8));
         }
         addCard(ap);
+
+        // Obsidian Prism optical UI & effects card
+        list.addView(sectionLabel(this, getString(R.string.prism_section_title)));
+        LinearLayout prism = card();
+        prism.setPaddingRelative(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 16));
+        prism.addView(switchRow(this, getString(R.string.prism_enable_title), getString(R.string.prism_enable_sub),
+                Prefs.prismEnabled(this), on -> {
+                    Prefs.setPrismEnabled(this, on);
+                    themeChanged();
+                }), full());
+
+        if (Prefs.prismEnabled(this)) {
+            prism.addView(fieldLabel(getString(R.string.prism_motion_label), null), topGap(14));
+            prism.addView(segmented(this, new String[][]{
+                    {"off", getString(R.string.prism_motion_off)},
+                    {"subtle", getString(R.string.prism_motion_subtle)},
+                    {"standard", getString(R.string.prism_motion_standard)},
+                    {"ultra", getString(R.string.prism_motion_ultra)}
+            }, Prefs.prismMotion(this), false, v -> {
+                Prefs.setPrismMotion(this, v);
+                themeChanged();
+            }), topGap(8));
+
+            prism.addView(fieldLabel(getString(R.string.prism_corners_label), null), topGap(16));
+            prism.addView(segmented(this, new String[][]{
+                    {"sharp", getString(R.string.prism_corners_sharp)},
+                    {"balanced", getString(R.string.prism_corners_balanced)},
+                    {"soft", getString(R.string.prism_corners_soft)}
+            }, Prefs.prismCorners(this), false, v -> {
+                Prefs.setPrismCorners(this, v);
+                themeChanged();
+            }), topGap(8));
+
+            LinearLayout.LayoutParams vsp = full();
+            vsp.topMargin = dp(this, 12);
+            prism.addView(switchRow(this, getString(R.string.prism_vial_title), getString(R.string.prism_vial_sub),
+                    Prefs.prismVial(this), on -> {
+                        Prefs.setPrismVial(this, on);
+                        themeChanged();
+                    }), vsp);
+
+            prism.addView(fieldLabel(getString(R.string.prism_mascot_label), null), topGap(12));
+            prism.addView(segmented(this, new String[][]{
+                    {"off", getString(R.string.prism_mascot_off)},
+                    {"auto", getString(R.string.prism_mascot_auto)},
+                    {"dual", getString(R.string.prism_mascot_dual)}
+            }, Prefs.prismMascot(this), false, v -> {
+                Prefs.setPrismMascot(this, v);
+                themeChanged();
+            }), topGap(8));
+
+            boolean hasWp = PrismWallpaper.hasWallpaper(this);
+            prism.addView(fieldLabel(getString(R.string.prism_wallpaper_label), null), topGap(16));
+            LinearLayout wpRow = row(this);
+            Button pickWpBtn = button(this, getString(hasWp ? R.string.prism_wallpaper_change : R.string.prism_wallpaper_pick), !hasWp);
+            pickWpBtn.setOnClickListener(v -> pickWallpaper());
+            wpRow.addView(pickWpBtn, weight1());
+            if (hasWp) {
+                Button clearWpBtn = outlinedButton(this, getString(R.string.prism_wallpaper_clear), ERR);
+                clearWpBtn.setOnClickListener(v -> {
+                    PrismWallpaper.clear(this);
+                    themeChanged();
+                });
+                LinearLayout.LayoutParams clp = wrap();
+                clp.setMarginStart(dp(this, 10));
+                wpRow.addView(clearWpBtn, clp);
+            }
+            prism.addView(wpRow, topGap(8));
+
+            if (hasWp) {
+                prism.addView(fieldLabel(getString(R.string.prism_wallpaper_blur_label), null), topGap(14));
+                prism.addView(segmented(this, new String[][]{
+                        {"none", getString(R.string.prism_blur_none)},
+                        {"soft", getString(R.string.prism_blur_soft)},
+                        {"frosted", getString(R.string.prism_blur_frosted)}
+                }, Prefs.prismWallpaperBlur(this), false, v -> {
+                    Prefs.setPrismWallpaperBlur(this, v);
+                    themeChanged();
+                }), topGap(8));
+
+                prism.addView(fieldLabel(getString(R.string.prism_wallpaper_scrim_label), null), topGap(14));
+                prism.addView(segmented(this, new String[][]{
+                        {"light", getString(R.string.prism_scrim_light)},
+                        {"balanced", getString(R.string.prism_scrim_balanced)},
+                        {"deep", getString(R.string.prism_scrim_deep)}
+                }, Prefs.prismWallpaperScrim(this), false, v -> {
+                    Prefs.setPrismWallpaperScrim(this, v);
+                    themeChanged();
+                }), topGap(8));
+            }
+        }
+
+        TextView credit = text(this, getString(R.string.prism_credit_note), 12, MUTED);
+        prism.addView(credit, topGap(14));
+        addCard(prism);
 
     }
 
