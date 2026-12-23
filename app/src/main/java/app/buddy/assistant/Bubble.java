@@ -7,7 +7,9 @@ import android.view.animation.OvershootInterpolator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -107,11 +109,14 @@ final class Bubble implements ChatHub.Listener {
         if (root != null) root.removeCallbacks(outsideCollapse);
     }
     private int imeTop;
-    // Buddy Pad split-window overlay: separate draggable answer window + compact bottom-right composer
-    private FrameLayout answerRoot;
-    private WindowManager.LayoutParams answerLp;
-    private boolean answerAttached, answerVisible = true, answerTranslucent;
-    private int answerX = -1, answerY = -1;
+    // Buddy Pad floating overlay: single resizable, draggable translucent glass stack
+    private boolean answerVisible = true;
+    private FrameLayout padPanelWrap;
+    private View padResizeHandle;
+    private int dragPadPanelW = -1, dragPadPanelH = -1;
+    private boolean reanchorPosted;
+    private int lastPadLpW = -1, lastPadLpH = -1, lastPadLpX = -1, lastPadLpY = -1;
+    private int lastPadLpGravity = -1, lastPadLpFlags = -1, lastPadLpSoftInput = -1;
     private LinearLayout padBar, pendingStrip, quickRow, recentStrip;
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
@@ -251,7 +256,14 @@ final class Bubble implements ChatHub.Listener {
         }
         if (breathing != null) breathing.cancel();
         stopTalk(); // (the waves have a window of their own)
-        removeAnswerWindow();
+        if (padPanelBg != null) {
+            padPanelBg.detach();
+            padPanelBg = null;
+        }
+        if (padComposerBg != null) {
+            padComposerBg.detach();
+            padComposerBg = null;
+        }
         try {
             wm.removeView(root);
         } catch (Exception ignored) {
@@ -374,7 +386,7 @@ final class Bubble implements ChatHub.Listener {
         panel.setElevation(dp(10));
 
         // header like the chat screen: the chat's title (tap: all chats) and agent · model, then plain icons
-        LinearLayout top = new LinearLayout(svc);
+        LinearLayout top = new PadDragBar();
         top.setGravity(Gravity.TOP);
         LinearLayout titles = new LinearLayout(svc);
         titles.setOrientation(LinearLayout.VERTICAL);
@@ -444,7 +456,6 @@ final class Bubble implements ChatHub.Listener {
             else collapse();
         });
         top.addView(closeIcon);
-        attachAnswerDrag(top);
         panel.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         View line = new View(svc);
@@ -512,19 +523,21 @@ final class Bubble implements ChatHub.Listener {
         // the user scrolled up to read: new messages don't pull the chat down meanwhile (issue #73). At the end, it
         // stays there as the chat grows, once laid out (a post before the layout fell short of a long reply)
         scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
-            if (!expanded || !scroll.isShown() || hasSavedReadingPosition()) return;
+            if (!expanded || !scroll.isShown() || restoringScroll) return;
             boolean was = pinned;
             pinned = y + scroll.getHeight() >= messages.getHeight() - dp(160);
             // back at the end: what piled up while the user read goes now (kept meanwhile, so the text stayed put)
             if (pinned && !was && messages.getChildCount() > Sessions.PAGE) scroll.post(this::scrollToEnd);
         });
-        final int[] endSeen = new int[2]; // {children, the last one's height} at the last layout
         messages.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int n = messages.getChildCount(), last = n > 0 ? messages.getChildAt(n - 1).getHeight() : 0;
             boolean grewAtEnd = n != endSeen[0] || last != endSeen[1]; // (not a log opened further up)
             endSeen[0] = n;
             endSeen[1] = last;
-            if (pinned && !hasSavedReadingPosition() && grewAtEnd && b - t != ob - ot) scroll.scrollTo(0, b - t);
+            if (pinned && !restoringScroll && scroll.isShown() && grewAtEnd && b - t != ob - ot) {
+                int maxScroll = Math.max(0, (b - t) - scroll.getHeight());
+                scroll.scrollTo(0, maxScroll);
+            }
         });
         helpersList = new LinearLayout(svc);
         helpersList.setOrientation(LinearLayout.VERTICAL);
@@ -650,8 +663,8 @@ final class Bubble implements ChatHub.Listener {
         box.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
         box.setBackground(rounded(Ui.CARD, 18, Ui.OUTLINE, 1));
 
-        // Codex / Claude Code style minimal top meta line: quota + answer toggle + close
-        padBar = new LinearLayout(svc);
+        // Codex / Claude Code style minimal top meta line: quota + answer toggle + close (also draggable)
+        padBar = new PadDragBar();
         padBar.setGravity(Gravity.CENTER_VERTICAL);
         padBar.setPaddingRelative(dp(4), 0, 0, dp(2));
 
@@ -1031,17 +1044,12 @@ final class Bubble implements ChatHub.Listener {
         boolean hwKb = hasHardwareKeyboard();
         int slot = keyboardSlot();
         if (padMode()) {
-            // Let Android's SOFT_INPUT_ADJUST_RESIZE natively position the single bottom-right window right above
-            // the soft keyboard (never double-lift lp.y!). Only hide the answer card while soft keyboard is open.
+            // Keep the conversation readable above the soft keyboard; stack.onMeasure clamps its height
+            // strictly to the remaining room above the IME so the composer is never pushed off-screen.
             if (root.getPaddingBottom() != 0) root.setPaddingRelative(0, 0, 0, 0);
-            boolean kbUp = !hwKb && insetIme > dp(80);
-            if (panel != null && !pickingModel && !pickingQuota) {
-                int wantVis = kbUp ? View.GONE : (answerVisible ? View.VISIBLE : View.GONE);
-                if (panel.getVisibility() != wantVis) {
-                    panel.setVisibility(wantVis);
-                    reanchorPadWindow();
-                }
-            }
+            syncPadPanelVisibility(answerVisible ? View.VISIBLE : View.GONE);
+            if (root != null) root.requestLayout();
+            if (pinned && scroll != null && scroll.isShown()) scrollToEnd();
             return;
         }
         int kb = insetIme;
@@ -1071,14 +1079,15 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private int padPanelWidth(Rect usable) {
+        int maxW = Math.max(dp(280), usable.width() - dp(24));
+        if (dragPadPanelW > 0) return Math.min(maxW, Math.max(dp(280), dragPadPanelW));
         int pct = Prefs.padWidthPct(svc);
-        int maxW = Math.max(dp(280), usable.width() - dp(36));
         return Math.min(maxW, Math.max(dp(280), usable.width() * pct / 100));
     }
 
     private int padComposerWidth(Rect usable) {
         int pct = Prefs.padComposerWidthPct(svc);
-        int maxW = Math.max(dp(260), usable.width() - dp(36));
+        int maxW = Math.max(dp(260), usable.width() - dp(24));
         return Math.min(maxW, Math.max(dp(260), usable.width() * pct / 100));
     }
 
@@ -1093,19 +1102,41 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private int padCardHeight(Rect usable) {
+        int maxH = Math.max(dp(140), usable.height() - dp(32));
+        if (dragPadPanelH > 0) return Math.min(maxH, Math.max(dp(140), dragPadPanelH));
         int pct = Prefs.padHeightPct(svc);
         return Math.max(dp(180), usable.height() * pct / 100);
+    }
+
+    private int padDefaultX() {
+        return dp(18);
+    }
+
+    private int padDefaultY() {
+        return dp(14);
+    }
+
+    private void clampPadLp(Rect usable) {
+        int winW = lp.width > 0 ? lp.width : padWindowWidth(usable);
+        int winH = root != null && root.getHeight() > 0 ? root.getHeight() : dp(120);
+        int maxX = Math.max(dp(6), usable.width() - winW - dp(6));
+        int maxY = Math.max(dp(6), usable.height() - winH - dp(6));
+        lp.x = Math.max(dp(6), Math.min(maxX, lp.x));
+        lp.y = Math.max(dp(6), Math.min(maxY, lp.y));
     }
 
     private void applyExpandedParams() {
         Rect usable = usable();
         if (padMode()) {
-            // Gemini-style single bottom-right translucent glass overlay (NO FLAG_BLUR_BEHIND so screen behind stays crisp!).
+            // Single draggable, resizable translucent glass overlay (NO FLAG_BLUR_BEHIND so screen behind stays crisp).
             lp.width = padWindowWidth(usable);
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.gravity = Gravity.BOTTOM | Gravity.END;
-            lp.x = dp(18);
-            lp.y = dp(14);
+            int savedXdp = Prefs.padOverlayXdp(svc);
+            int savedYdp = Prefs.padOverlayYdp(svc);
+            lp.x = savedXdp >= 0 ? dp(savedXdp) : padDefaultX();
+            lp.y = savedYdp >= 0 ? dp(savedYdp) : padDefaultY();
+            clampPadLp(usable);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                     | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
@@ -1179,26 +1210,27 @@ final class Bubble implements ChatHub.Listener {
         closeIcon.setVisibility(heads ? View.GONE : View.VISIBLE);
         headButtons = null;
         if (pad) {
-            removeAnswerWindow();
             Rect u = usable();
             int panelW = padPanelWidth(u);
             int compW = padComposerWidth(u);
-            // Gemini-style single vertical stack anchored at bottom-right:
-            // Always measures the bottom composer FIRST and strictly clamps the upper card height to the
-            // remaining room so the composer can NEVER be pushed off-screen (with or without keyboard / pickers).
+            // Single vertical stack anchored by bottom-right offsets (draggable & corner-resizable):
+            // Measures the bottom composer FIRST and strictly clamps the upper card height to the
+            // remaining room above the keyboard so the composer can NEVER be pushed off-screen.
             LinearLayout stack = new LinearLayout(svc) {
                 @Override
                 protected void onMeasure(int w, int h) {
                     Rect uNow = usable();
                     int pW = padPanelWidth(uNow);
                     int cW = padComposerWidth(uNow);
-                    int maxH = Math.max(dp(120), uNow.height() - dp(32));
+                    int kbSafe = (!hasHardwareKeyboard() && insetIme > dp(80)) ? insetIme : 0;
+                    int trueRoom = Math.max(dp(96), uNow.height() - kbSafe - lp.y - dp(16));
+                    int maxH = Math.max(dp(96), Math.min(uNow.height() - dp(24), trueRoom));
                     int availH = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED
                             ? maxH : Math.min(MeasureSpec.getSize(h), maxH);
                     int bottomH = 0;
                     for (int i = 0; i < getChildCount(); i++) {
                         View c = getChildAt(i);
-                        if (c == panel || c.getVisibility() == GONE) continue;
+                        if (c == padPanelWrap || c.getVisibility() == GONE) continue;
                         LinearLayout.LayoutParams cp = (LinearLayout.LayoutParams) c.getLayoutParams();
                         cp.width = cW;
                         c.measure(
@@ -1206,12 +1238,12 @@ final class Bubble implements ChatHub.Listener {
                                 MeasureSpec.makeMeasureSpec(availH, MeasureSpec.AT_MOST));
                         bottomH += c.getMeasuredHeight() + cp.topMargin + cp.bottomMargin;
                     }
-                    if (panel.getVisibility() != GONE) {
-                        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) panel.getLayoutParams();
+                    if (padPanelWrap != null && padPanelWrap.getVisibility() != GONE) {
+                        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) padPanelWrap.getLayoutParams();
                         pp.width = pW;
                         int wantH = padCardHeight(uNow);
                         int room = availH - bottomH - dp(8);
-                        int clamped = room < dp(96) ? 0 : Math.min(wantH, room);
+                        int clamped = room < dp(88) ? 0 : Math.min(wantH, room);
                         pp.height = clamped;
                         pp.bottomMargin = clamped > 0 ? dp(8) : 0;
                     }
@@ -1243,11 +1275,20 @@ final class Bubble implements ChatHub.Listener {
                 panel.setBackground(rounded(0xDE12151E, 22, 0x38FFFFFF, 1));
                 composer.setBackground(rounded(0xE6141824, 24, 0x40FFFFFF, 1));
             }
+            panel.setAlpha(1f);
             composer.setMinimumHeight(dp(92));
+
+            padPanelWrap = new FrameLayout(svc);
+            padPanelWrap.addView(panel, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            padResizeHandle = buildPadResizeHandle();
+            padPanelWrap.addView(padResizeHandle, new FrameLayout.LayoutParams(
+                    dp(28), dp(28), Gravity.TOP | Gravity.START));
+
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(panelW, cardH);
             cardLp.gravity = Gravity.END;
             cardLp.bottomMargin = dp(8);
-            stack.addView(panel, cardLp);
+            stack.addView(padPanelWrap, cardLp);
 
             padPopupSlot = new FrameLayout(svc);
             padPopupSlot.setVisibility(View.GONE);
@@ -1268,12 +1309,16 @@ final class Bubble implements ChatHub.Listener {
             stack.addView(liveBar, liveLp);
             root.addView(stack, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-            panel.setAlpha(answerTranslucent ? 0.86f : 1f);
+            applyPadOpacity();
+            updateAlphaButton();
             setAnswerVisible(answerVisible);
             updateQuotaBadge();
             return;
         }
-        removeAnswerWindow();
+        padPanelWrap = null;
+        padResizeHandle = null;
+        if (panel != null) panel.setAlpha(1f);
+        if (composer != null) composer.setAlpha(1f);
         panel.addView(composer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         panel.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         panel.addView(liveBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1415,15 +1460,21 @@ final class Bubble implements ChatHub.Listener {
         applyExpandedParams();
         Voice.prepare(svc); // so the mic is quick
         wm.updateViewLayout(root, lp);
+        recordPadLp();
         fitPanelHeight();
+        boolean pad = padMode();
         boolean right = Prefs.bubblePos(svc)[0] != 0;
-        panel.setPivotX(headButtons != null ? lp.width / 2f : right ? lp.width : 0); // chat heads: from Buddy's face
-        panel.setPivotY(0);
-        panel.setScaleX(0.85f);
-        panel.setScaleY(0.85f);
-        panel.setAlpha(0f);
-        panel.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                .setInterpolator(new OvershootInterpolator(0.9f)).setDuration(260).start();
+        View animTarget = (pad && padPanelWrap != null) ? padPanelWrap : panel;
+        float targetAlpha = pad ? padOpacityAlpha() : 1f;
+        panel.setAlpha(1f);
+        animTarget.setPivotX(pad ? lp.width : headButtons != null ? lp.width / 2f : right ? lp.width : 0);
+        animTarget.setPivotY(pad ? Math.max(animTarget.getHeight(), dp(120)) : 0);
+        animTarget.setScaleX(pad ? 0.94f : 0.85f);
+        animTarget.setScaleY(pad ? 0.94f : 0.85f);
+        animTarget.setAlpha(0f);
+        animTarget.animate().scaleX(1f).scaleY(1f).alpha(targetAlpha)
+                .setInterpolator(new OvershootInterpolator(pad ? 0.6f : 0.9f)).setDuration(pad ? 200 : 260).start();
+        if (pad) applyPadOpacity();
         resumeReadingPosition();
         root.post(this::registerBack);
         updateViewing();
@@ -1457,8 +1508,13 @@ final class Bubble implements ChatHub.Listener {
         hideKeyboard();
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
-        removeAnswerWindow();
+        dragPadPanelW = -1;
+        dragPadPanelH = -1;
+        resetPadLpRecord();
+        if (padPanelBg != null) padPanelBg.setPrismActive(false);
         if (padComposerBg != null) padComposerBg.setPrismActive(false);
+        padPanelWrap = null;
+        padResizeHandle = null;
         root.removeAllViews();
         root.setPaddingRelative(0, 0, 0, 0);
         root.addView(collapsed);
@@ -1479,6 +1535,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void restyle() {
         themeDirty = false;
+        if (expanded) rememberReadingPosition();
         if (Voice.listening()) Voice.stopListening();
         CharSequence draft = input.getText();
         buildPanel();
@@ -1838,132 +1895,93 @@ final class Bubble implements ChatHub.Listener {
             wm.updateViewLayout(root, lp);
         } catch (Exception ignored) {
         }
-        if (answerAttached && answerRoot != null && answerLp != null) {
-            answerRoot.setAlpha(on ? 0f : (answerTranslucent ? 0.84f : 1f));
-            if (on) answerLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            else answerLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            try {
-                wm.updateViewLayout(answerRoot, answerLp);
-            } catch (Exception ignored) {
-            }
+        recordPadLp();
+    }
+
+    // ------------------------------------------------------------ Buddy Pad overlay controls
+
+    private float padOpacityAlpha() {
+        return Prefs.padOpacityPct(svc) / 100f;
+    }
+
+    private void applyPadOpacity() {
+        if (!padMode()) return;
+        float a = padOpacityAlpha();
+        if (padPanelWrap != null) {
+            padPanelWrap.setAlpha(a);
+            if (panel != null) panel.setAlpha(1f);
+        } else if (panel != null) {
+            panel.setAlpha(a);
+        }
+        if (composer != null) composer.setAlpha(a);
+    }
+
+    private void updateAlphaButton() {
+        if (alphaBtn == null) return;
+        int pct = Prefs.padOpacityPct(svc);
+        boolean translucent = pct < 100;
+        alphaBtn.setImageTintList(android.content.res.ColorStateList.valueOf(translucent ? Ui.ACCENT : Ui.MUTED));
+        alphaBtn.setBackground(translucent ? rounded(Theme.withAlpha(Ui.ACCENT, 0x26), 10, 0, 0) : null);
+        alphaBtn.setContentDescription("透明度 " + pct + "%（点击切换）");
+    }
+
+    private void syncPadPanelVisibility(int vis) {
+        if (padPanelWrap != null) {
+            if (padPanelWrap.getVisibility() != vis) padPanelWrap.setVisibility(vis);
+            if (panel != null && panel.getVisibility() != View.VISIBLE) panel.setVisibility(View.VISIBLE);
+        } else if (panel != null && panel.getVisibility() != vis) {
+            panel.setVisibility(vis);
         }
     }
 
-    // ------------------------------------------------------------ Buddy Pad split window & tools
-
-    private void ensureAnswerWindow() {
-        if (answerRoot == null) {
-            answerRoot = new FrameLayout(svc) {
-                @Override
-                public boolean dispatchKeyEvent(KeyEvent e) {
-                    if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
-                        if (e.getAction() == KeyEvent.ACTION_UP) onBack();
-                        return true;
-                    }
-                    return super.dispatchKeyEvent(e);
-                }
-            };
-        }
-        if (answerLp == null) {
-            answerLp = new WindowManager.LayoutParams(dp(360), dp(260),
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
-            answerLp.gravity = Gravity.TOP | Gravity.START;
-        }
-        computeAnswerBounds(0);
-        answerRoot.setAlpha(passThrough ? 0f : (answerTranslucent ? 0.84f : 1f));
-        if (!answerAttached) {
-            try {
-                wm.addView(answerRoot, answerLp);
-                answerAttached = true;
-            } catch (Exception ignored) {
-            }
-        } else {
-            try {
-                wm.updateViewLayout(answerRoot, answerLp);
-            } catch (Exception ignored) {
-            }
-        }
+    private void recordPadLp() {
+        if (lp == null) return;
+        lastPadLpW = lp.width;
+        lastPadLpH = lp.height;
+        lastPadLpX = lp.x;
+        lastPadLpY = lp.y;
+        lastPadLpGravity = lp.gravity;
+        lastPadLpFlags = lp.flags;
+        lastPadLpSoftInput = lp.softInputMode;
     }
 
-    /** Guarantee zero overlap between answerRoot and bottom-right composer (root), with or without soft keyboard. */
-    private void computeAnswerBounds(int kbLift) {
-        if (answerLp == null) return;
-        Rect sc = screen();
-        Rect u = usable();
-        int compW = lp != null && lp.width > 0 ? lp.width : Math.min(dp(380), u.width() * 38 / 100);
-        int compH = (root != null && root.getHeight() > dp(60)) ? root.getHeight() : dp(138);
-        int compBottom = sc.bottom - (lp != null ? lp.y : dp(14));
-        int compTop = compBottom - compH;
-        int gap = dp(10);
-
-        if (pickingModel) {
-            int pw = Math.min(dp(320), Math.max(dp(250), compW));
-            int availAbove = compTop - u.top - gap - dp(8);
-            int ph = Math.min(dp(320), Math.max(dp(180), availAbove));
-            answerLp.width = pw;
-            answerLp.height = ph;
-            if (availAbove >= dp(180)) {
-                answerLp.x = Math.max(u.left, u.right - pw - dp(14));
-                answerLp.y = Math.max(u.top + dp(6), compTop - gap - ph);
-            } else {
-                // Side-by-side to the left of composer when soft keyboard leaves little vertical room
-                answerLp.x = Math.max(u.left + dp(8), u.right - compW - dp(14) - gap - pw);
-                answerLp.y = Math.max(u.top + dp(6), compBottom - ph);
-            }
-            return;
-        }
-
-        int w = padWindowWidth(u);
-        int availAbove = Math.max(dp(180), compTop - u.top - gap - dp(8));
-        int h = Math.min(padCardHeight(u), availAbove);
-        answerLp.width = w;
-        answerLp.height = h;
-        if (answerX >= 0 && answerY >= 0) {
-            answerLp.x = Math.max(u.left, Math.min(u.right - w, answerX));
-            int maxY = (answerLp.x + w > u.right - compW - dp(14)) ? (compTop - gap - h) : (u.bottom - h);
-            answerLp.y = Math.max(u.top + dp(6), Math.min(Math.max(u.top + dp(6), maxY), answerY));
-        } else {
-            answerLp.x = Math.max(u.left, u.right - w - dp(14));
-            answerLp.y = Math.max(u.top + dp(6), compTop - gap - h);
-        }
+    private void resetPadLpRecord() {
+        lastPadLpW = lastPadLpH = lastPadLpX = lastPadLpY = -1;
+        lastPadLpGravity = lastPadLpFlags = lastPadLpSoftInput = -1;
     }
 
-    private void layoutPadAnswerWindow(int kbLift) {
-        if (!padMode() || !answerAttached || answerRoot == null || answerLp == null) return;
-        computeAnswerBounds(kbLift);
-        try {
-            wm.updateViewLayout(answerRoot, answerLp);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void removeAnswerWindow() {
-        if (answerAttached && answerRoot != null) {
-            try {
-                wm.removeView(answerRoot);
-            } catch (Exception ignored) {
-            }
-            answerAttached = false;
-        }
-        if (answerRoot != null) answerRoot.removeAllViews();
+    private boolean padLpChanged() {
+        if (lp == null) return false;
+        return lp.width != lastPadLpW || lp.height != lastPadLpH
+                || lp.x != lastPadLpX || lp.y != lastPadLpY
+                || lp.gravity != lastPadLpGravity
+                || lp.flags != lastPadLpFlags
+                || lp.softInputMode != lastPadLpSoftInput;
     }
 
     private void reanchorPadWindow() {
         if (!expanded || !padMode() || root == null || lp == null) return;
         applyExpandedParams();
-        try {
-            wm.updateViewLayout(root, lp);
-        } catch (Exception ignored) {
-        }
-        root.requestLayout();
-        root.post(() -> {
-            if (!expanded || !padMode() || root == null || lp == null) return;
-            applyExpandedParams();
+        if (padLpChanged()) {
             try {
                 wm.updateViewLayout(root, lp);
             } catch (Exception ignored) {
+            }
+            recordPadLp();
+        }
+        root.requestLayout();
+        if (reanchorPosted) return;
+        reanchorPosted = true;
+        root.post(() -> {
+            reanchorPosted = false;
+            if (!expanded || !padMode() || root == null || lp == null) return;
+            applyExpandedParams();
+            if (padLpChanged()) {
+                try {
+                    wm.updateViewLayout(root, lp);
+                } catch (Exception ignored) {
+                }
+                recordPadLp();
             }
         });
     }
@@ -1974,73 +1992,209 @@ final class Bubble implements ChatHub.Listener {
         if (changed && !show) rememberReadingPosition();
         answerVisible = show;
         if (padMode() && panel != null) {
-            panel.animate().cancel();
-            panel.setScaleX(1f);
-            panel.setScaleY(1f);
-            panel.setAlpha(answerTranslucent ? 0.86f : 1f);
-            panel.setVisibility(show ? View.VISIBLE : View.GONE);
+            View target = padPanelWrap != null ? padPanelWrap : panel;
+            target.animate().cancel();
+            target.setScaleX(1f);
+            target.setScaleY(1f);
+            panel.setAlpha(1f);
+            syncPadPanelVisibility(show ? View.VISIBLE : View.GONE);
+            applyPadOpacity();
             reanchorPadWindow();
-        } else if (answerRoot != null) {
-            answerRoot.setVisibility(show ? View.VISIBLE : View.GONE);
         }
         if (answerToggleBtn != null) answerToggleBtn.setText(show ? "最小化 ▾" : "展开对话 ▴");
         if (changed && show) resumeReadingPosition();
     }
 
     private void toggleAnswerAlpha() {
-        answerTranslucent = !answerTranslucent;
-        if (padMode() && panel != null && !passThrough) panel.setAlpha(answerTranslucent ? 0.86f : 1f);
-        else if (answerRoot != null && !passThrough) answerRoot.setAlpha(answerTranslucent ? 0.86f : 1f);
-        if (alphaBtn != null) {
-            alphaBtn.setImageTintList(android.content.res.ColorStateList.valueOf(answerTranslucent ? Ui.ACCENT : Ui.MUTED));
+        int cur = Prefs.padOpacityPct(svc);
+        int next = cur >= 90 ? 78 : cur >= 66 ? 55 : 100;
+        Prefs.setPadOpacityPct(svc, next);
+        applyPadOpacity();
+        updateAlphaButton();
+        vibrate(10);
+    }
+
+    private void resetPadOverlayPosition() {
+        Prefs.resetPadOverlayPos(svc);
+        vibrate(18);
+        reanchorPadWindow();
+    }
+
+    /** Draggable bar for Pad floating overlay (works on header title and composer meta bar; double-tap blank resets). */
+    private final class PadDragBar extends LinearLayout {
+        private final int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
+        private float downX, downY;
+        private int startX, startY;
+        private boolean dragging;
+        private long lastTapAt;
+
+        PadDragBar() {
+            super(svc);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (!padMode() || !expanded || lp == null) return false;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = lp.x;
+                    startY = lp.y;
+                    dragging = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                    if (!dragging && Math.hypot(dx, dy) > slop) {
+                        dragging = true;
+                        return true;
+                    }
+                    return dragging;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    return false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (!padMode() || !expanded || lp == null) return false;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = lp.x;
+                    startY = lp.y;
+                    dragging = false;
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastTapAt < 280) {
+                        lastTapAt = 0;
+                        resetPadOverlayPosition();
+                        return true;
+                    }
+                    lastTapAt = now;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                    if (!dragging && Math.hypot(dx, dy) > slop) {
+                        dragging = true;
+                        lastTapAt = 0;
+                    }
+                    if (dragging) {
+                        Rect u = usable();
+                        // Gravity.BOTTOM | Gravity.END: dragging left increases x, dragging up increases y.
+                        lp.x = startX - Math.round(dx);
+                        lp.y = startY - Math.round(dy);
+                        clampPadLp(u);
+                        try {
+                            wm.updateViewLayout(root, lp);
+                        } catch (Exception ignored) {
+                        }
+                        recordPadLp();
+                        return true;
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) {
+                        dragging = false;
+                        float d = svc.getResources().getDisplayMetrics().density;
+                        Prefs.setPadOverlayPosDp(svc, Math.round(lp.x / d), Math.round(lp.y / d));
+                        return true;
+                    }
+                    return true;
+            }
+            return false;
         }
     }
 
-    private void attachAnswerDrag(View handle) {
+    /** Top-left corner grip on the Pad floating panel to drag-resize width & height directly. */
+    private View buildPadResizeHandle() {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(dp(2));
+        final boolean[] active = new boolean[1];
+        final View grip = new View(svc) {
+            @Override
+            protected void onDraw(Canvas c) {
+                super.onDraw(c);
+                paint.setColor(active[0] ? Ui.ACCENT : Theme.withAlpha(Ui.MUTED, 0xB8));
+                float pad = dp(6);
+                float len = dp(10);
+                // Crisp outer L-corner bracket
+                c.drawLine(pad, pad + len, pad, pad + dp(4), paint);
+                c.drawArc(pad, pad, pad + dp(8), pad + dp(8), 180, 90, false, paint);
+                c.drawLine(pad + dp(4), pad, pad + len, pad, paint);
+            }
+        };
+        grip.setContentDescription("拖拽调整悬浮窗大小");
         final int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
-        handle.setOnTouchListener(new View.OnTouchListener() {
+        grip.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
-            int startX, startY;
-            boolean dragging;
+            int startW, startH;
+            boolean resizing;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                if (!padMode() || !answerAttached || answerLp == null) return false;
+                if (!padMode() || !expanded || lp == null || padPanelWrap == null) return false;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = e.getRawX();
                         downY = e.getRawY();
-                        startX = answerLp.x;
-                        startY = answerLp.y;
-                        dragging = false;
-                        return false;
+                        Rect u0 = usable();
+                        startW = padPanelWrap.getWidth() > 0 ? padPanelWrap.getWidth() : padPanelWidth(u0);
+                        startH = padPanelWrap.getHeight() > 0 ? padPanelWrap.getHeight() : padCardHeight(u0);
+                        resizing = false;
+                        active[0] = true;
+                        grip.invalidate();
+                        if (grip.getParent() != null) grip.getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
-                        if (!dragging && Math.hypot(dx, dy) > slop) dragging = true;
-                        if (dragging) {
+                        if (!resizing && Math.hypot(dx, dy) > slop) resizing = true;
+                        if (resizing) {
                             Rect u = usable();
-                            answerX = Math.max(u.left, Math.min(u.right - answerLp.width, startX + (int) dx));
-                            answerY = Math.max(u.top, Math.min(u.bottom - answerLp.height, startY + (int) dy));
-                            answerLp.x = answerX;
-                            answerLp.y = answerY;
+                            int minW = Math.max(dp(280), u.width() * 30 / 100);
+                            int maxW = Math.min(Math.max(minW, u.width() - lp.x - dp(6)), u.width() * 90 / 100);
+                            int minH = Math.max(dp(180), u.height() * 30 / 100);
+                            int compH = composer != null && composer.getHeight() > 0 ? composer.getHeight() : dp(96);
+                            int maxH = Math.min(Math.max(minH, u.height() - lp.y - compH - dp(24)), u.height() * 88 / 100);
+                            dragPadPanelW = Math.max(minW, Math.min(maxW, startW - Math.round(dx)));
+                            dragPadPanelH = Math.max(minH, Math.min(maxH, startH - Math.round(dy)));
+                            lp.width = padWindowWidth(u);
+                            clampPadLp(u);
                             try {
-                                wm.updateViewLayout(answerRoot, answerLp);
+                                wm.updateViewLayout(root, lp);
                             } catch (Exception ignored) {
                             }
-                            return true;
+                            recordPadLp();
+                            padPanelWrap.requestLayout();
                         }
-                        return false;
+                        return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        if (dragging) {
-                            dragging = false;
-                            return true;
+                        active[0] = false;
+                        grip.invalidate();
+                        if (resizing && dragPadPanelW > 0 && dragPadPanelH > 0) {
+                            Rect u = usable();
+                            int wPct = Math.round(dragPadPanelW * 100f / Math.max(1, u.width()));
+                            int hPct = Math.round(dragPadPanelH * 100f / Math.max(1, u.height()));
+                            Prefs.setPadWidthPct(svc, wPct);
+                            Prefs.setPadHeightPct(svc, hPct);
                         }
-                        return false;
+                        resizing = false;
+                        dragPadPanelW = -1;
+                        dragPadPanelH = -1;
+                        reanchorPadWindow();
+                        return true;
                 }
                 return false;
             }
         });
+        return grip;
     }
 
     private void pickAttachmentsInOverlay() {
@@ -2642,6 +2796,10 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void deleteChat(Sessions.Session ses) {
+        if (ses != null) {
+            readingPositions.remove(ses.id);
+            if (ses.id.equals(lastChatId)) lastChatId = null;
+        }
         hub.delete(ses);
         renderCurrent();
         if (showingList) renderSessionList();
@@ -2656,7 +2814,6 @@ final class Bubble implements ChatHub.Listener {
         }
         paintLive();
         reanchorPadWindow();
-        if (!showingList && hasSavedReadingPosition()) resumeReadingPosition();
     }
 
     /** "+": pick the agent for a new chat, as in the app's New chat sheet. */
@@ -2787,7 +2944,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void resizeAnswerForPicker(boolean compactPicker) {
-        layoutPadAnswerWindow(0);
+        reanchorPadWindow();
     }
 
     private void renderQuotaPanel() {
@@ -2927,6 +3084,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void showNewChat() {
+        if (!showingList) rememberReadingPosition();
         dismissModelPopup();
         hideKeyboard();
         showingList = true;
@@ -3003,7 +3161,12 @@ final class Bubble implements ChatHub.Listener {
             pillBtn.addView(tv);
             pillBtn.setOnClickListener(v -> {
                 if (s != sessions.current) {
+                    rememberReadingPosition();
                     hub.select(s);
+                    showingList = false;
+                    picking = false;
+                    pickingModel = false;
+                    pickingQuota = false;
                     renderCurrent();
                     updateHeader();
                 }
@@ -3017,10 +3180,12 @@ final class Bubble implements ChatHub.Listener {
 
     private void toggleSessionList() {
         dismissModelPopup();
+        boolean wasList = showingList;
         showingList = !showingList || picking || pickingModel || pickingQuota;
         picking = false;
         pickingModel = false;
         pickingQuota = false;
+        if (showingList && !wasList) rememberReadingPosition();
         if (showingList) {
             hideKeyboard();
             renderSessionList();
@@ -3028,6 +3193,10 @@ final class Bubble implements ChatHub.Listener {
         showListMode();
         updateViewing();
         updateHeader();
+        if (!showingList && wasList) {
+            if (renderedFor != sessions.current) renderCurrent();
+            else resumeReadingPosition();
+        }
     }
 
     private void renderSessionList() {
@@ -3246,9 +3415,14 @@ final class Bubble implements ChatHub.Listener {
         }
         r.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         r.setOnClickListener(v -> {
+            rememberReadingPosition();
             hub.select(ses);
             showingList = false;
+            picking = false;
+            pickingModel = false;
+            pickingQuota = false;
             renderCurrent();
+            updateHeader();
         });
         // long-press to delete, as in the app (asked right in the row: the bubble can't show a dialog)
         r.setOnLongClickListener(v -> {
@@ -3329,13 +3503,25 @@ final class Bubble implements ChatHub.Listener {
 
     /** Show the current chat's history in the panel. */
     private void renderCurrent() {
+        Sessions.Session ses = sessions.current;
+        if (renderedFor != null && renderedFor != ses && !showingList) {
+            rememberReadingPosition();
+        }
         if (!showingList) picking = pickingModel = pickingQuota = false;
         showListMode();
+        scrollToken++;
+        restoringScroll = true;
         messages.removeAllViews();
+        endSeen[0] = 0;
+        endSeen[1] = 0;
+        scroll.scrollTo(0, 0);
         log = null;
-        renderedFor = sessions.current;
-        Sessions.Session ses = sessions.current;
-        if (ses == null) return;
+        renderedFor = ses;
+        if (ses == null) {
+            restoringScroll = false;
+            return;
+        }
+        lastChatId = ses.id;
         switchOverlayDraft(ses.id);
         if (ses.messages.isEmpty()) {
             TextView hint = Ui.text(svc, svc.getString(R.string.bubble_empty_chat, ses.brainName()), 14, Ui.MUTED);
@@ -3347,13 +3533,18 @@ final class Bubble implements ChatHub.Listener {
         }
         // the panel is the quick view: a long chat's latest part (all of it is in the app, a page at a time)
         int from = Math.max(0, ses.messages.size() - Sessions.PAGE);
-        for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) showMessage(m);
+        bulkRendering = true;
+        try {
+            for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) showMessage(m);
+        } finally {
+            bulkRendering = false;
+        }
         if (log != null && !ses.running) log.finish();
         if (padComposerBg != null) padComposerBg.setPrismActive(ses.running);
         input.setHint(svc.getString(R.string.bubble_input_hint, ses.brainName()));
         updateViewing();
         refreshStatus();
-        scrollToEnd();
+        restoreOrScrollToEnd(ses);
     }
 
     private void persistOverlayDraft() {
@@ -4656,11 +4847,13 @@ final class Bubble implements ChatHub.Listener {
      * files are chips that open them (a PDF an agent saved to Downloads, say).
      */
     private void showMessage(Sessions.Msg m) {
-        boolean sent = m.kind == Kind.USER && SystemClock.uptimeMillis() - sentAt < 3000; // (not a rule's or a schedule's)
+        boolean sent = !bulkRendering && m.kind == Kind.USER && SystemClock.uptimeMillis() - sentAt < 3000; // (not a rule's or a schedule's)
         if (m.files.isEmpty()) {
             showMessage(m.kind, m.text);
-            if (sent) scrollToEnd();
-            else followEnd();
+            if (!bulkRendering) {
+                if (sent) scrollToEnd();
+                else followEnd();
+            }
             return;
         }
         boolean user = m.kind == Kind.USER;
@@ -4670,8 +4863,10 @@ final class Bubble implements ChatHub.Listener {
             else showFileChip(id, user);
         }
         if (user && !m.text.isEmpty()) showMessage(m.kind, m.text);
-        if (sent) scrollToEnd(); // what the user just sent shows, wherever they were reading
-        else followEnd();
+        if (!bulkRendering) {
+            if (sent) scrollToEnd(); // what the user just sent shows, wherever they were reading
+            else followEnd();
+        }
     }
 
     private void showPicture(final String id, boolean user) {
@@ -5059,76 +5254,131 @@ final class Bubble implements ChatHub.Listener {
 
     /** At (about) the end of the chat, where new messages show: set as the user scrolls. */
     private boolean pinned = true;
+    private boolean restoringScroll, bulkRendering;
+    private int scrollToken;
+    private final int[] endSeen = new int[2]; // {children, the last one's height} at the last layout
     /** When the user last sent a message from the bubble: that one shows, wherever they were reading. */
     private long sentAt;
+    private String lastChatId;
 
     private static final class ReadingPosition {
         final String chatId;
-        final int scrollY;
-        final View firstVisible;
+        final boolean atEnd;
+        final int fromEndIndex;
         final int offset;
+        final int scrollY;
 
-        ReadingPosition(String chatId, int scrollY, View firstVisible) {
+        ReadingPosition(String chatId, boolean atEnd, int fromEndIndex, int offset, int scrollY) {
             this.chatId = chatId;
+            this.atEnd = atEnd;
+            this.fromEndIndex = fromEndIndex;
+            this.offset = offset;
             this.scrollY = scrollY;
-            this.firstVisible = firstVisible;
-            this.offset = firstVisible == null ? 0 : scrollY - firstVisible.getTop();
         }
     }
 
-    private ReadingPosition readingPosition;
-
-    private boolean hasSavedReadingPosition() {
-        return readingPosition != null && renderedFor != null && readingPosition.chatId.equals(renderedFor.id);
-    }
+    private final java.util.Map<String, ReadingPosition> readingPositions = new java.util.HashMap<>();
 
     private void rememberReadingPosition() {
-        if (!expanded || showingList || cardOnly || renderedFor == null || hasSavedReadingPosition()
-                || !scroll.isShown() || scroll.getHeight() == 0) return;
+        if (!expanded || showingList || cardOnly || renderedFor == null
+                || scroll == null || !scroll.isShown() || scroll.getHeight() == 0 || restoringScroll) return;
+        String id = renderedFor.id;
+        lastChatId = id;
+        int count = messages.getChildCount();
         int y = scroll.getScrollY();
-        View firstVisible = null;
-        for (int i = 0; i < messages.getChildCount(); i++) {
+        int totalH = messages.getHeight();
+        boolean atEnd = pinned || count == 0 || y + scroll.getHeight() >= totalH - dp(160);
+        if (atEnd) {
+            readingPositions.put(id, new ReadingPosition(id, true, 0, 0, totalH));
+            return;
+        }
+        int firstIdx = -1;
+        int offset = 0;
+        for (int i = 0; i < count; i++) {
             View child = messages.getChildAt(i);
             if (child.getBottom() > y) {
-                firstVisible = child;
+                firstIdx = i;
+                offset = y - child.getTop();
                 break;
             }
         }
-        readingPosition = new ReadingPosition(renderedFor.id, y, firstVisible);
+        int fromEnd = firstIdx >= 0 ? count - firstIdx : 0;
+        readingPositions.put(id, new ReadingPosition(id, false, fromEnd, offset, y));
     }
 
     private void reopenLastConversation() {
-        if (readingPosition != null && !CodexLive.on()) {
-            Sessions.Session previous = sessions.find(readingPosition.chatId);
-            if (previous == null) readingPosition = null;
-            else if (previous != sessions.current) hub.select(previous);
+        if (lastChatId != null && !CodexLive.on()) {
+            Sessions.Session previous = sessions.find(lastChatId);
+            if (previous == null) {
+                readingPositions.remove(lastChatId);
+                lastChatId = null;
+            } else if (previous != sessions.current) {
+                hub.select(previous);
+            }
         }
         expand();
     }
 
-    private void resumeReadingPosition() {
-        if (!expanded || showingList || cardOnly || !scroll.isShown()) return;
-        if (!hasSavedReadingPosition()) {
-            scrollToEnd();
+    private void restoreOrScrollToEnd(Sessions.Session ses) {
+        if (ses == null) {
+            restoringScroll = false;
             return;
         }
-        ReadingPosition saved = readingPosition;
-        ScrollView target = scroll;
-        target.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                target.getViewTreeObserver().removeOnPreDrawListener(this);
-                if (scroll != target || !expanded || !target.isShown() || showingList || cardOnly
-                        || readingPosition != saved || !hasSavedReadingPosition()) return true;
-                View anchor = saved.firstVisible;
-                int y = anchor != null && anchor.getParent() == messages
-                        ? anchor.getTop() + saved.offset : saved.scrollY;
-                target.scrollTo(0, y);
-                pinned = target.getScrollY() + target.getHeight() >= messages.getHeight() - dp(160);
-                readingPosition = null;
-                return true;
+        ReadingPosition saved = readingPositions.get(ses.id);
+        if (saved == null || saved.atEnd) {
+            pinned = true;
+            restoringScroll = false;
+            scrollToEnd();
+        } else {
+            pinned = false;
+            applySavedReadingPosition(saved);
+        }
+    }
+
+    private void resumeReadingPosition() {
+        if (!expanded || showingList || cardOnly || scroll == null || renderedFor == null) return;
+        restoreOrScrollToEnd(renderedFor);
+    }
+
+    private void applySavedReadingPosition(final ReadingPosition saved) {
+        final ScrollView target = scroll;
+        final int token = ++scrollToken;
+        restoringScroll = true;
+        pinned = false;
+        final boolean[] settled = new boolean[1];
+        final Runnable apply = () -> {
+            if (settled[0] || scroll != target || token != scrollToken || !expanded || showingList || cardOnly
+                    || renderedFor == null || !saved.chatId.equals(renderedFor.id)) {
+                if (token == scrollToken) restoringScroll = false;
+                return;
             }
-        });
+            if (target.getHeight() == 0 || messages.getHeight() == 0) return;
+            settled[0] = true;
+            int count = messages.getChildCount();
+            int y = saved.scrollY;
+            if (saved.fromEndIndex > 0 && count > 0) {
+                int idx = Math.max(0, Math.min(count - 1, count - saved.fromEndIndex));
+                y = messages.getChildAt(idx).getTop() + saved.offset;
+            }
+            int maxScroll = Math.max(0, messages.getHeight() - target.getHeight());
+            y = Math.max(0, Math.min(maxScroll, y));
+            target.scrollTo(0, y);
+            pinned = target.getScrollY() + target.getHeight() >= messages.getHeight() - dp(160);
+            restoringScroll = false;
+        };
+        if (target.isShown()) {
+            target.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    target.getViewTreeObserver().removeOnPreDrawListener(this);
+                    apply.run();
+                    return true;
+                }
+            });
+            target.post(apply);
+        } else {
+            target.post(apply);
+        }
     }
 
     /** A new message or step: the chat follows it only while the user is at its end. */
@@ -5137,14 +5387,31 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void scrollToEnd() {
-        if (hasSavedReadingPosition()) return;
         pinned = true;
+        if (renderedFor != null) {
+            readingPositions.put(renderedFor.id, new ReadingPosition(renderedFor.id, true, 0, 0, 0));
+        }
         while (messages.getChildCount() > Sessions.PAGE) messages.removeViewAt(0); // the oldest go: none is being read
-        // a jump, not fullScroll's animation: its frames on the way read as "scrolled up" and unpinned the chat
-        ScrollView target = scroll;
-        target.post(() -> {
-            if (target == scroll && !hasSavedReadingPosition()) target.scrollTo(0, messages.getHeight());
-        });
+        final ScrollView target = scroll;
+        final int token = ++scrollToken;
+        restoringScroll = false;
+        // Jump (not smoothScroll): intermediate frames otherwise read as "scrolled up" and unpin the chat.
+        final Runnable jump = () -> {
+            if (target != scroll || token != scrollToken || !pinned || showingList || cardOnly) return;
+            int maxScroll = Math.max(0, messages.getHeight() - target.getHeight());
+            target.scrollTo(0, maxScroll);
+        };
+        target.post(jump);
+        if (target.isShown()) {
+            target.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    target.getViewTreeObserver().removeOnPreDrawListener(this);
+                    jump.run();
+                    return true;
+                }
+            });
+        }
     }
 
     private TextView subtitle, stripText;

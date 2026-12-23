@@ -448,6 +448,35 @@ final class Prefs {
         sp(c).edit().putInt("pad_composer_width_pct", Math.max(28, Math.min(85, pct))).apply();
     }
 
+    /** Pad landscape floating overlay right/bottom margin offsets in dp (-1 = default corner). */
+    static int padOverlayXdp(Context c) {
+        return sp(c).getInt("pad_overlay_x_dp", -1);
+    }
+
+    static int padOverlayYdp(Context c) {
+        return sp(c).getInt("pad_overlay_y_dp", -1);
+    }
+
+    static void setPadOverlayPosDp(Context c, int xDp, int yDp) {
+        sp(c).edit()
+                .putInt("pad_overlay_x_dp", Math.max(0, xDp))
+                .putInt("pad_overlay_y_dp", Math.max(0, yDp))
+                .apply();
+    }
+
+    static void resetPadOverlayPos(Context c) {
+        sp(c).edit().remove("pad_overlay_x_dp").remove("pad_overlay_y_dp").apply();
+    }
+
+    /** Pad landscape floating overlay opacity percentage (45..100, default 100). */
+    static int padOpacityPct(Context c) {
+        return Math.max(45, Math.min(100, sp(c).getInt("pad_opacity_pct", 100)));
+    }
+
+    static void setPadOpacityPct(Context c, int pct) {
+        sp(c).edit().putInt("pad_opacity_pct", Math.max(45, Math.min(100, pct))).apply();
+    }
+
     /** The agent of the chat live voice starts from the hold menu or the power button; "" for the default agent. */
     static String liveAgent(Context c) {
         String a = sp(c).getString("live_agent", "");
