@@ -117,9 +117,12 @@ final class Bubble implements ChatHub.Listener {
     private boolean reanchorPosted;
     private int lastPadLpW = -1, lastPadLpH = -1, lastPadLpX = -1, lastPadLpY = -1;
     private int lastPadLpGravity = -1, lastPadLpFlags = -1, lastPadLpSoftInput = -1;
-    private LinearLayout padBar, pendingStrip, quickRow, attachMenu, recentStrip;
+    private LinearLayout padBar, pendingStrip, quickRow, recentStrip;
     private boolean overlayModalOpen;
     private long overlayModalAt;
+    private FrameLayout attachPopupScrim;
+    private View attachPopupCard;
+    private ImageButton attachBtn;
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
@@ -712,47 +715,37 @@ final class Bubble implements ChatHub.Listener {
         quickRow.setVisibility(View.GONE);
         box.addView(quickRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // In-overlay quick attachment menu (zero app switch to choose photo vs file)
-        attachMenu = new LinearLayout(svc);
-        attachMenu.setOrientation(LinearLayout.HORIZONTAL);
-        attachMenu.setGravity(Gravity.CENTER_VERTICAL);
-        attachMenu.setPaddingRelative(dp(4), dp(4), dp(4), dp(4));
-        attachMenu.setVisibility(View.GONE);
-        attachMenu.addView(attachMenuPill(R.drawable.ms_image, "相册照片", v -> {
-            attachMenu.setVisibility(View.GONE);
-            launchOverlayPicker(OverlayPickerActivity.MODE_PHOTO);
-        }));
-        LinearLayout.LayoutParams fmp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        fmp.setMarginStart(dp(6));
-        attachMenu.addView(attachMenuPill(R.drawable.ms_attach_file, "选择文件", v -> {
-            attachMenu.setVisibility(View.GONE);
-            launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
-        }), fmp);
-        View spacer = new View(svc);
-        attachMenu.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        ImageButton closeAttach = Ui.iconButton(svc, R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED);
-        closeAttach.setFocusable(false);
-        closeAttach.setOnClickListener(v -> attachMenu.setVisibility(View.GONE));
-        attachMenu.addView(closeAttach, new LinearLayout.LayoutParams(dp(28), dp(28)));
-        box.addView(attachMenu, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
         LinearLayout inputRow = new LinearLayout(svc);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setMinimumHeight(dp(38));
         // Screenshot button: tap = full-screen capture to attachments, long-press = drag-to-crop region to attachments (never auto-sends)
-        shotBtn = Ui.iconButton(svc, R.drawable.ms_photo_camera, "短按截全屏，长按框选", Ui.MUTED);
+        shotBtn = new ImageButton(svc);
+        shotBtn.setImageResource(R.drawable.ms_photo_camera);
+        shotBtn.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
+        shotBtn.setContentDescription("短按截全屏，长按框选");
+        shotBtn.setScaleType(ImageView.ScaleType.CENTER);
+        shotBtn.setBackground(circle(0x18FFFFFF, 0, 0));
         shotBtn.setFocusable(false);
         shotBtn.setOnClickListener(v -> captureScreenToComposer(false, null));
         shotBtn.setOnLongClickListener(v -> {
             startCropScreenshot();
             return true;
         });
-        inputRow.addView(shotBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        // Overlay file/image picker without leaving current app
-        android.widget.ImageButton attach = Ui.iconButton(svc, R.drawable.ms_add, svc.getString(R.string.bubble_attach), Ui.MUTED);
-        attach.setFocusable(false);
-        attach.setOnClickListener(v -> pickAttachmentsInOverlay());
-        inputRow.addView(attach, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        LinearLayout.LayoutParams shotLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        shotLp.setMarginEnd(dp(6));
+        inputRow.addView(shotBtn, shotLp);
+        // Attach button (+): crisp always-visible circular button opening floating [相册照片 | 选择文件 | 框选截屏] popover
+        attachBtn = new ImageButton(svc);
+        attachBtn.setImageResource(R.drawable.ms_add);
+        attachBtn.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.TEXT));
+        attachBtn.setContentDescription(svc.getString(R.string.bubble_attach));
+        attachBtn.setScaleType(ImageView.ScaleType.CENTER);
+        attachBtn.setBackground(circle(Ui.CARD2, Ui.OUTLINE, 1));
+        attachBtn.setFocusable(false);
+        attachBtn.setOnClickListener(v -> pickAttachmentsInOverlay());
+        LinearLayout.LayoutParams attachLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        attachLp.setMarginEnd(dp(4));
+        inputRow.addView(attachBtn, attachLp);
         FrameLayout chipBox = new FrameLayout(svc);
         chipBox.addView(modelChip, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START));
@@ -797,7 +790,7 @@ final class Bubble implements ChatHub.Listener {
         });
         input.setOnFocusChangeListener((v, has) -> {
             if (has) {
-                if (attachMenu != null) attachMenu.setVisibility(View.GONE);
+                dismissAttachPopup();
                 if (modelPopupCard != null) dismissModelPopup();
                 if (padMode() && pickingQuota) closePicker();
             }
@@ -808,7 +801,15 @@ final class Bubble implements ChatHub.Listener {
             refit();
             updatePaste();
         });
-        box.addView(input, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams inpLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inpLp.bottomMargin = dp(4);
+        box.addView(input, inpLp);
+        View inputDivider = new View(svc);
+        inputDivider.setBackgroundColor(Theme.withAlpha(Ui.OUTLINE, 0x88));
+        LinearLayout.LayoutParams idLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        idLp.bottomMargin = dp(4);
+        box.addView(inputDivider, idLp);
         // Android shows no Copy/Paste menu in an overlay window: a Paste button shows while something is copied
         paste = Ui.iconButton(svc, R.drawable.ms_content_paste, svc.getString(R.string.bubble_paste), Ui.MUTED);
         paste.setOnClickListener(v -> pasteClip());
@@ -1167,7 +1168,9 @@ final class Bubble implements ChatHub.Listener {
             clampPadLp(usable);
             lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                    | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
+                    | ((passThrough || isOverlayModalOpen())
+                        ? (WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | (isOverlayModalOpen() ? WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE : 0))
+                        : 0);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(0);
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             return;
@@ -1189,7 +1192,10 @@ final class Bubble implements ChatHub.Listener {
         }
         lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0) | dimFlags();
+                | ((passThrough || isOverlayModalOpen())
+                    ? (WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | (isOverlayModalOpen() ? WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE : 0))
+                    : 0)
+                | dimFlags();
         lp.dimAmount = 0.45f;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) lp.setBlurBehindRadius(dp(16));
         lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
@@ -1534,7 +1540,7 @@ final class Bubble implements ChatHub.Listener {
         }
         unregisterBack();
         hideKeyboard();
-        if (attachMenu != null) attachMenu.setVisibility(View.GONE);
+        dismissAttachPopup();
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
         dragPadPanelW = -1;
@@ -1605,8 +1611,12 @@ final class Bubble implements ChatHub.Listener {
                 || (pendingConfirm != null && !cardListed)
                 || (svc.paused() && !hiddenInPause) || talkListening); // (it listens: it stays till that's done)
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
-        root.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show && wasHidden && !expanded) popIn();
+        if (isOverlayModalOpen()) {
+            root.setVisibility(show ? View.INVISIBLE : View.GONE);
+        } else {
+            root.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show && wasHidden && !expanded) popIn();
+        }
         if (!show) {
             showDismissTarget(false);
             if (locked) stopTalk(); // locked while listening: its waves stayed on screen (issue #71)
@@ -1898,8 +1908,8 @@ final class Bubble implements ChatHub.Listener {
 
     private void onBack() {
         root.removeCallbacks(outsideCollapse);
-        if (attachMenu != null && attachMenu.getVisibility() == View.VISIBLE) {
-            attachMenu.setVisibility(View.GONE);
+        if (attachPopupCard != null || attachPopupScrim != null) {
+            dismissAttachPopup();
             return;
         }
         if (modelPopupCard != null) dismissModelPopup();
@@ -1919,9 +1929,18 @@ final class Bubble implements ChatHub.Listener {
     void setPassThrough(boolean on) {
         if (passThrough == on) return;
         passThrough = on;
-        root.setAlpha(on ? 0f : 1f);
-        if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        applyOverlayVisibilityFlags();
+    }
+
+    private void applyOverlayVisibilityFlags() {
+        boolean modal = isOverlayModalOpen();
+        boolean hidden = passThrough || modal;
+        root.setAlpha(hidden ? 0f : 1f);
+        if (expanded) root.setVisibility(modal ? View.INVISIBLE : View.VISIBLE);
+        if (hidden) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        if (modal) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        else if (expanded) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         lp.flags = (lp.flags & ~(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_BLUR_BEHIND))
                 | dimFlags();
         try {
@@ -2020,7 +2039,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void setAnswerVisible(boolean show) {
-        if (attachMenu != null) attachMenu.setVisibility(View.GONE);
+        dismissAttachPopup();
         if (modelPopupCard != null) dismissModelPopup();
         boolean changed = answerVisible != show;
         if (changed && !show) rememberReadingPosition();
@@ -2234,44 +2253,129 @@ final class Bubble implements ChatHub.Listener {
     private boolean isOverlayModalOpen() {
         if (overlayModalOpen && SystemClock.uptimeMillis() - overlayModalAt > 180_000L) {
             overlayModalOpen = false;
+            applyOverlayVisibilityFlags();
         }
         return overlayModalOpen;
     }
 
     private void beginOverlayModal() {
+        dismissAttachPopup();
+        dismissModelPopup();
+        hideKeyboard();
         overlayModalOpen = true;
         overlayModalAt = SystemClock.uptimeMillis();
         if (root != null) root.removeCallbacks(outsideCollapse);
+        applyOverlayVisibilityFlags();
     }
 
     private void endOverlayModal() {
         overlayModalOpen = false;
         lastInputAt = SystemClock.uptimeMillis();
         if (root != null) root.removeCallbacks(outsideCollapse);
+        applyOverlayVisibilityFlags();
     }
 
-    private LinearLayout attachMenuPill(int iconRes, String label, View.OnClickListener onClick) {
-        LinearLayout pillBtn = new LinearLayout(svc);
-        pillBtn.setOrientation(LinearLayout.HORIZONTAL);
-        pillBtn.setGravity(Gravity.CENTER_VERTICAL);
-        pillBtn.setPaddingRelative(dp(10), dp(6), dp(12), dp(6));
-        pillBtn.setBackground(rounded(Ui.CARD2, 12, Ui.OUTLINE, 1));
-        pillBtn.addView(Ui.icon(svc, iconRes, Ui.ACCENT_TEXT, 16), new LinearLayout.LayoutParams(dp(16), dp(16)));
-        TextView tv = Ui.single(Ui.text(svc, label, 12, Ui.TEXT));
-        tv.setPaddingRelative(dp(6), 0, 0, 0);
-        pillBtn.addView(tv);
-        pillBtn.setOnClickListener(onClick);
-        return pillBtn;
+    private LinearLayout attachPopupRow(int iconRes, String label, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(svc);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(12), dp(10), dp(16), dp(10));
+        row.setBackground(rounded(Ui.CARD2, 12, Color.TRANSPARENT, 0));
+        row.addView(Ui.icon(svc, iconRes, Ui.ACCENT_TEXT, 18), new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView tv = Ui.single(Ui.text(svc, label, 13, Ui.TEXT));
+        tv.setPaddingRelative(dp(10), 0, 0, 0);
+        row.addView(tv);
+        row.setOnClickListener(onClick);
+        return row;
+    }
+
+    private void dismissAttachPopup() {
+        boolean had = attachPopupCard != null || attachPopupScrim != null;
+        if (attachPopupScrim != null && root != null) {
+            root.removeView(attachPopupScrim);
+        }
+        attachPopupScrim = null;
+        attachPopupCard = null;
+        if (padPopupSlot != null && modelPopupCard == null && padPopupSlot.getChildCount() > 0) {
+            padPopupSlot.removeAllViews();
+            padPopupSlot.setVisibility(View.GONE);
+            if (had) reanchorPadWindow();
+        }
+        if (attachBtn != null) {
+            attachBtn.setImageResource(R.drawable.ms_add);
+            attachBtn.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.TEXT));
+            attachBtn.setBackground(circle(Ui.CARD2, Ui.OUTLINE, 1));
+        }
     }
 
     private void pickAttachmentsInOverlay() {
-        if (attachMenu != null) {
-            boolean show = attachMenu.getVisibility() != View.VISIBLE;
-            attachMenu.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) reanchorPadWindow();
+        if (attachPopupCard != null) {
+            dismissAttachPopup();
             return;
         }
-        launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
+        dismissModelPopup();
+        if (root == null) {
+            launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
+            return;
+        }
+        LinearLayout card = new LinearLayout(svc);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setBackground(rounded(0xF5181C28, 16, 0x44FFFFFF, 1));
+        card.setElevation(dp(12));
+        card.addView(attachPopupRow(R.drawable.ms_image, "相册照片", v -> {
+            dismissAttachPopup();
+            launchOverlayPicker(OverlayPickerActivity.MODE_PHOTO);
+        }), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(6);
+        card.addView(attachPopupRow(R.drawable.ms_attach_file, "选择文件", v -> {
+            dismissAttachPopup();
+            launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
+        }), rowLp);
+        card.addView(attachPopupRow(R.drawable.ms_photo_camera, "框选截屏", v -> {
+            dismissAttachPopup();
+            startCropScreenshot();
+        }), rowLp);
+        card.setMinimumWidth(dp(142));
+        attachPopupCard = card;
+
+        if (attachBtn != null) {
+            attachBtn.setImageResource(R.drawable.ms_close);
+            attachBtn.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));
+            attachBtn.setBackground(circle(Ui.ACCENT_SOFT, Ui.ACCENT, 1));
+        }
+
+        boolean pad = padMode();
+        if (pad && !answerVisible && padPopupSlot != null) {
+            padPopupSlot.removeAllViews();
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.START);
+            padPopupSlot.addView(card, slp);
+            padPopupSlot.setVisibility(View.VISIBLE);
+            reanchorPadWindow();
+        } else {
+            FrameLayout scrim = new FrameLayout(svc);
+            scrim.setClickable(true);
+            scrim.setOnClickListener(v -> dismissAttachPopup());
+            int compH = composer != null && composer.getHeight() > 0 ? composer.getHeight() : dp(96);
+            int[] rLoc = new int[2], aLoc = new int[2];
+            root.getLocationOnScreen(rLoc);
+            if (attachBtn != null) attachBtn.getLocationOnScreen(aLoc);
+            int leftMargin = attachBtn != null && aLoc[0] > rLoc[0] ? Math.max(dp(8), aLoc[0] - rLoc[0] - dp(8)) : dp(12);
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+            clp.leftMargin = leftMargin;
+            clp.bottomMargin = compH + dp(pad ? 8 : 12);
+            scrim.addView(card, clp);
+            root.addView(scrim, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            attachPopupScrim = scrim;
+        }
+        card.setAlpha(0f);
+        card.setTranslationY(dp(8));
+        card.animate().alpha(1f).translationY(0f).setDuration(150).start();
     }
 
     private void launchOverlayPicker(int mode) {
@@ -2978,6 +3082,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void showModelPicker() {
         hideKeyboard();
+        dismissAttachPopup();
         if (modelPopupCard != null) {
             dismissModelPopup();
             return;
@@ -3042,13 +3147,13 @@ final class Bubble implements ChatHub.Listener {
 
     private void dismissModelPopup() {
         boolean had = modelPopupCard != null || modelPopupScrim != null
-                || (padPopupSlot != null && padPopupSlot.getVisibility() == View.VISIBLE);
+                || (attachPopupCard == null && padPopupSlot != null && padPopupSlot.getVisibility() == View.VISIBLE);
         if (modelPopupScrim != null && root != null) {
             root.removeView(modelPopupScrim);
         }
         modelPopupScrim = null;
         modelPopupCard = null;
-        if (padPopupSlot != null) {
+        if (attachPopupCard == null && padPopupSlot != null) {
             padPopupSlot.removeAllViews();
             padPopupSlot.setVisibility(View.GONE);
         }
