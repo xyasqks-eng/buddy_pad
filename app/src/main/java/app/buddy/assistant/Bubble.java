@@ -117,7 +117,9 @@ final class Bubble implements ChatHub.Listener {
     private boolean reanchorPosted;
     private int lastPadLpW = -1, lastPadLpH = -1, lastPadLpX = -1, lastPadLpY = -1;
     private int lastPadLpGravity = -1, lastPadLpFlags = -1, lastPadLpSoftInput = -1;
-    private LinearLayout padBar, pendingStrip, quickRow, recentStrip;
+    private LinearLayout padBar, pendingStrip, quickRow, attachMenu, recentStrip;
+    private boolean overlayModalOpen;
+    private long overlayModalAt;
     private android.widget.HorizontalScrollView recentBar;
     private FrameLayout padPopupSlot, modelPopupScrim;
     private ModelEffortCard modelPopupCard;
@@ -710,6 +712,31 @@ final class Bubble implements ChatHub.Listener {
         quickRow.setVisibility(View.GONE);
         box.addView(quickRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // In-overlay quick attachment menu (zero app switch to choose photo vs file)
+        attachMenu = new LinearLayout(svc);
+        attachMenu.setOrientation(LinearLayout.HORIZONTAL);
+        attachMenu.setGravity(Gravity.CENTER_VERTICAL);
+        attachMenu.setPaddingRelative(dp(4), dp(4), dp(4), dp(4));
+        attachMenu.setVisibility(View.GONE);
+        attachMenu.addView(attachMenuPill(R.drawable.ms_image, "相册照片", v -> {
+            attachMenu.setVisibility(View.GONE);
+            launchOverlayPicker(OverlayPickerActivity.MODE_PHOTO);
+        }));
+        LinearLayout.LayoutParams fmp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fmp.setMarginStart(dp(6));
+        attachMenu.addView(attachMenuPill(R.drawable.ms_attach_file, "选择文件", v -> {
+            attachMenu.setVisibility(View.GONE);
+            launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
+        }), fmp);
+        View spacer = new View(svc);
+        attachMenu.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        ImageButton closeAttach = Ui.iconButton(svc, R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED);
+        closeAttach.setFocusable(false);
+        closeAttach.setOnClickListener(v -> attachMenu.setVisibility(View.GONE));
+        attachMenu.addView(closeAttach, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        box.addView(attachMenu, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         LinearLayout inputRow = new LinearLayout(svc);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         // Screenshot button: tap = full-screen capture to attachments, long-press = drag-to-crop region to attachments (never auto-sends)
@@ -770,6 +797,7 @@ final class Bubble implements ChatHub.Listener {
         });
         input.setOnFocusChangeListener((v, has) -> {
             if (has) {
+                if (attachMenu != null) attachMenu.setVisibility(View.GONE);
                 if (modelPopupCard != null) dismissModelPopup();
                 if (padMode() && pickingQuota) closePicker();
             }
@@ -1506,6 +1534,7 @@ final class Bubble implements ChatHub.Listener {
         }
         unregisterBack();
         hideKeyboard();
+        if (attachMenu != null) attachMenu.setVisibility(View.GONE);
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
         dragPadPanelW = -1;
@@ -1551,7 +1580,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Recents or Home opened (the launcher came to the front): fold the panel back into the bubble. */
     void onLauncherShown() {
-        if (expanded && pendingConfirm == null && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
+        if (expanded && pendingConfirm == null && !isOverlayModalOpen() && SystemClock.uptimeMillis() - lastInputAt > 2000) collapse();
     }
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
@@ -1826,7 +1855,7 @@ final class Bubble implements ChatHub.Listener {
      * waiting (the bubble's label says so). Only Deny denies.
      */
     private final Runnable outsideCollapse = () -> {
-        if (expanded && pendingConfirm == null && lastInputAt < outsideTouchAt - 80) collapse();
+        if (expanded && pendingConfirm == null && !isOverlayModalOpen() && lastInputAt < outsideTouchAt - 80) collapse();
     };
     private OnBackInvokedCallback backCallback;
     private OnBackInvokedDispatcher backDispatcher;
@@ -1869,6 +1898,10 @@ final class Bubble implements ChatHub.Listener {
 
     private void onBack() {
         root.removeCallbacks(outsideCollapse);
+        if (attachMenu != null && attachMenu.getVisibility() == View.VISIBLE) {
+            attachMenu.setVisibility(View.GONE);
+            return;
+        }
         if (modelPopupCard != null) dismissModelPopup();
         else if (keyboardVisible()) hideKeyboard();
         else if (changing) endChange();
@@ -1987,6 +2020,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void setAnswerVisible(boolean show) {
+        if (attachMenu != null) attachMenu.setVisibility(View.GONE);
         if (modelPopupCard != null) dismissModelPopup();
         boolean changed = answerVisible != show;
         if (changed && !show) rememberReadingPosition();
@@ -2197,14 +2231,80 @@ final class Bubble implements ChatHub.Listener {
         return grip;
     }
 
+    private boolean isOverlayModalOpen() {
+        if (overlayModalOpen && SystemClock.uptimeMillis() - overlayModalAt > 180_000L) {
+            overlayModalOpen = false;
+        }
+        return overlayModalOpen;
+    }
+
+    private void beginOverlayModal() {
+        overlayModalOpen = true;
+        overlayModalAt = SystemClock.uptimeMillis();
+        if (root != null) root.removeCallbacks(outsideCollapse);
+    }
+
+    private void endOverlayModal() {
+        overlayModalOpen = false;
+        lastInputAt = SystemClock.uptimeMillis();
+        if (root != null) root.removeCallbacks(outsideCollapse);
+    }
+
+    private LinearLayout attachMenuPill(int iconRes, String label, View.OnClickListener onClick) {
+        LinearLayout pillBtn = new LinearLayout(svc);
+        pillBtn.setOrientation(LinearLayout.HORIZONTAL);
+        pillBtn.setGravity(Gravity.CENTER_VERTICAL);
+        pillBtn.setPaddingRelative(dp(10), dp(6), dp(12), dp(6));
+        pillBtn.setBackground(rounded(Ui.CARD2, 12, Ui.OUTLINE, 1));
+        pillBtn.addView(Ui.icon(svc, iconRes, Ui.ACCENT_TEXT, 16), new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView tv = Ui.single(Ui.text(svc, label, 12, Ui.TEXT));
+        tv.setPaddingRelative(dp(6), 0, 0, 0);
+        pillBtn.addView(tv);
+        pillBtn.setOnClickListener(onClick);
+        return pillBtn;
+    }
+
     private void pickAttachmentsInOverlay() {
-        OverlayPickerActivity.launch(svc, this::addPendingAttachments);
+        if (attachMenu != null) {
+            boolean show = attachMenu.getVisibility() != View.VISIBLE;
+            attachMenu.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) reanchorPadWindow();
+            return;
+        }
+        launchOverlayPicker(OverlayPickerActivity.MODE_FILE);
+    }
+
+    private void launchOverlayPicker(int mode) {
+        beginOverlayModal();
+        OverlayPickerActivity.launch(svc, mode, ids -> {
+            addPendingAttachments(ids);
+            if (!expanded) expand();
+            toast(ids.size() == 1 ? "已添加到输入框" : "已添加 " + ids.size() + " 个附件");
+        }, this::endOverlayModal);
     }
 
     private void addPendingAttachments(java.util.List<String> ids) {
         if (ids == null || ids.isEmpty()) return;
         pendingAttachments.addAll(ids);
         renderPendingStrip();
+    }
+
+    private android.graphics.Bitmap decodeAttachmentThumb(String id, int targetPx) {
+        try {
+            java.io.File f = Attachments.file(svc, id);
+            if (f == null || !f.isFile()) return null;
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            int sample = 1;
+            int maxDim = Math.max(opts.outWidth, opts.outHeight);
+            while (maxDim / sample > targetPx * 2) sample *= 2;
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = sample;
+            return android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void renderPendingStrip() {
@@ -2219,19 +2319,44 @@ final class Bubble implements ChatHub.Listener {
         pendingStrip.setVisibility(View.VISIBLE);
         for (int i = 0; i < pendingAttachments.size(); i++) {
             final String id = pendingAttachments.get(i);
-            String label = Attachments.name(id);
-            if (label.length() > 16) label = label.substring(0, 14) + "…";
-            TextView chip = Ui.single(Ui.text(svc, "📎 " + label + " ×", 11, Ui.TEXT));
-            chip.setBackground(rounded(Ui.CARD2, 10, Ui.ACCENT, 1));
-            chip.setPaddingRelative(dp(8), dp(3), dp(8), dp(3));
-            chip.setOnClickListener(v -> {
-                pendingAttachments.remove(id);
-                renderPendingStrip();
-            });
             LinearLayout.LayoutParams lpChip = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lpChip.setMarginEnd(dp(6));
-            pendingStrip.addView(chip, lpChip);
+            android.graphics.Bitmap thumbBmp = Attachments.isImage(id) ? decodeAttachmentThumb(id, dp(40)) : null;
+            if (thumbBmp != null) {
+                FrameLayout frame = new FrameLayout(svc);
+                ImageView iv = new ImageView(svc);
+                iv.setImageBitmap(thumbBmp);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setBackground(rounded(Ui.CARD2, 8, Ui.OUTLINE, 1));
+                iv.setClipToOutline(true);
+                frame.addView(iv, new FrameLayout.LayoutParams(dp(40), dp(40)));
+                TextView close = new TextView(svc);
+                close.setText("×");
+                close.setTextColor(Color.WHITE);
+                close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                close.setGravity(Gravity.CENTER);
+                close.setBackground(circle(0xCC000000, 0, 0));
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP | Gravity.END);
+                clp.setMargins(0, dp(2), dp(2), 0);
+                frame.addView(close, clp);
+                frame.setOnClickListener(v -> {
+                    pendingAttachments.remove(id);
+                    renderPendingStrip();
+                });
+                pendingStrip.addView(frame, lpChip);
+            } else {
+                String label = Attachments.name(id);
+                if (label.length() > 16) label = label.substring(0, 14) + "…";
+                TextView chip = Ui.single(Ui.text(svc, "📎 " + label + " ×", 11, Ui.TEXT));
+                chip.setBackground(rounded(Ui.CARD2, 10, Ui.ACCENT, 1));
+                chip.setPaddingRelative(dp(8), dp(4), dp(8), dp(4));
+                chip.setOnClickListener(v -> {
+                    pendingAttachments.remove(id);
+                    renderPendingStrip();
+                });
+                pendingStrip.addView(chip, lpChip);
+            }
         }
         if (paintSendBtn != null) paintSendBtn.run();
         if (!restoringDraft) persistOverlayDraft();
@@ -5012,25 +5137,70 @@ final class Bubble implements ChatHub.Listener {
                     }
                     v = col;
                 }
-                // the same small icon as under a reply in the app's chat: copies all of it, as the agent wrote it
+                // Crisp always-visible reply actions: one-tap copy (with inline ✓ feedback) + native partial select
                 LinearLayout whole = new LinearLayout(svc);
                 whole.setOrientation(LinearLayout.VERTICAL);
                 whole.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
-                ImageButton copy = new ImageButton(svc);
-                copy.setImageResource(R.drawable.ms_content_copy);
-                copy.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
-                copy.setContentDescription(svc.getString(R.string.chat_copy_whole_reply));
-                copy.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                copy.setPadding(dp(9), dp(9), dp(9), dp(9)); // a 16dp icon in a 34dp target
-                copy.setBackgroundResource(Ui.ripple(svc, true));
-                copy.setOnClickListener(x -> {
+                LinearLayout actions = new LinearLayout(svc);
+                actions.setOrientation(LinearLayout.HORIZONTAL);
+                actions.setGravity(Gravity.CENTER_VERTICAL);
+                final LinearLayout copyBtn = new LinearLayout(svc);
+                copyBtn.setOrientation(LinearLayout.HORIZONTAL);
+                copyBtn.setGravity(Gravity.CENTER_VERTICAL);
+                copyBtn.setPaddingRelative(dp(8), dp(4), dp(10), dp(4));
+                copyBtn.setBackground(rounded(Ui.CARD, 10, Ui.OUTLINE, 1));
+                final ImageView copyIcon = Ui.icon(svc, R.drawable.ms_content_copy, Ui.MUTED, 14);
+                final TextView copyLabel = Ui.text(svc, "复制", 11, Ui.MUTED);
+                copyLabel.setPaddingRelative(dp(4), 0, 0, 0);
+                copyBtn.addView(copyIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+                copyBtn.addView(copyLabel);
+                final Runnable resetCopy = () -> {
+                    copyIcon.setImageResource(R.drawable.ms_content_copy);
+                    copyIcon.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
+                    copyLabel.setText("复制");
+                    copyLabel.setTextColor(Ui.MUTED);
+                    copyBtn.setBackground(rounded(Ui.CARD, 10, Ui.OUTLINE, 1));
+                };
+                copyBtn.setOnClickListener(x -> {
                     svc.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Buddy", text));
+                    vibrate(10);
+                    copyIcon.setImageResource(R.drawable.ms_check);
+                    copyIcon.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));
+                    copyLabel.setText("已复制");
+                    copyLabel.setTextColor(Ui.ACCENT_TEXT);
+                    copyBtn.setBackground(rounded(Ui.ACCENT_SOFT, 10, Ui.ACCENT, 1));
+                    copyBtn.removeCallbacks(resetCopy);
+                    copyBtn.postDelayed(resetCopy, 1600);
                     toast(svc.getString(R.string.bubble_copied));
                 });
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(34), dp(34));
-                cp.setMarginStart(-dp(5)); // the icon itself in line with the text
-                whole.addView(copy, cp);
+                actions.addView(copyBtn, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                LinearLayout selectBtn = new LinearLayout(svc);
+                selectBtn.setOrientation(LinearLayout.HORIZONTAL);
+                selectBtn.setGravity(Gravity.CENTER_VERTICAL);
+                selectBtn.setPaddingRelative(dp(8), dp(4), dp(10), dp(4));
+                selectBtn.setBackground(rounded(Ui.CARD, 10, Ui.OUTLINE, 1));
+                ImageView selIcon = Ui.icon(svc, R.drawable.ms_edit, Ui.MUTED, 14);
+                TextView selLabel = Ui.text(svc, "划选", 11, Ui.MUTED);
+                selLabel.setPaddingRelative(dp(4), 0, 0, 0);
+                selectBtn.addView(selIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+                selectBtn.addView(selLabel);
+                selectBtn.setOnClickListener(x -> {
+                    beginOverlayModal();
+                    OverlayCopyActivity.launch(svc, text, this::endOverlayModal);
+                });
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                slp.setMarginStart(dp(6));
+                actions.addView(selectBtn, slp);
+
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                cp.topMargin = dp(6);
+                cp.setMarginStart(dp(2));
+                whole.addView(actions, cp);
                 v = whole;
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                 p.topMargin = dp(14);
@@ -5075,6 +5245,7 @@ final class Bubble implements ChatHub.Listener {
             return MathView.create(svc, text, () -> {
                 ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
                 cm.setPrimaryClip(ClipData.newPlainText("Buddy", text));
+                vibrate(12);
                 Toast.makeText(svc, R.string.bubble_copied, Toast.LENGTH_SHORT).show();
             });
         }
@@ -5140,7 +5311,11 @@ final class Bubble implements ChatHub.Listener {
             input.post(() -> {
                 done.run();
                 if (error != null) toast(error);
-                if (!ids.isEmpty()) openInApp(false, ids);
+                if (!ids.isEmpty()) {
+                    addPendingAttachments(ids);
+                    if (!expanded) expand();
+                    toast(ids.size() == 1 ? "已粘贴图片到输入框" : "已粘贴 " + ids.size() + " 张图片");
+                }
             });
         }).start();
     }
@@ -5149,6 +5324,7 @@ final class Bubble implements ChatHub.Listener {
         v.setOnLongClickListener(x -> {
             ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
             cm.setPrimaryClip(ClipData.newPlainText("Buddy", text));
+            vibrate(12);
             toast(svc.getString(R.string.bubble_copied));
             return true;
         });
