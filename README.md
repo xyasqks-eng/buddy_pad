@@ -24,7 +24,32 @@ A tablet-first floating AI agent overlay & multi-tab workspace built on top of [
   <a href="https://github.com/ghorbelhamdi/buddy-android">上游项目 Upstream</a>
 </p>
 
+<br>
+
+<img src="docs/screens/pad-overlay-lecture.jpg" alt="Buddy Pad floating overlay over an online control theory lecture" width="96%">
+<br>
+<sub>边看网课边用半透明悬浮窗实时提问：离线 KaTeX 公式、快捷对话切换、自动配图、常驻「复制 / 划选」与额度显示</sub>
+
 </div>
+
+<br>
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/screens/pad-workspace-effort.jpg" alt="Buddy Pad tablet workspace with effort slider and Obsidian Prism UI"><br>
+      <sub><b>平板主工作台 + Effort 滑条</b><br>可折叠侧边栏 · 浅水额度瓶 · 像素陪伴</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screens/pad-overlay-sidebyside.jpg" alt="Side-by-side floating overlay over another AI app"><br>
+      <sub><b>任意应用上层随手追问</b><br>半透明悬浮窗不挡主界面 · 一键复制/划选</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screens/pad-auto-plot-nyquist.jpg" alt="Auto-generated matplotlib Nyquist plot"><br>
+      <sub><b>自动画图直观对照</b><br>本地 Python / matplotlib 实时出图</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
