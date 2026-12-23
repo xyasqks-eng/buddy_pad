@@ -36,15 +36,21 @@ A tablet-first floating AI agent overlay & multi-tab workspace built on top of [
 
 <table>
   <tr>
-    <td width="33%" align="center">
+    <td width="50%" align="center">
       <img src="docs/screens/pad-workspace-effort.jpg" alt="Buddy Pad tablet workspace with effort slider and Obsidian Prism UI"><br>
       <sub><b>平板主工作台 + Effort 滑条</b><br>可折叠侧边栏 · 浅水额度瓶 · 像素陪伴</sub>
     </td>
-    <td width="33%" align="center">
+    <td width="50%" align="center">
       <img src="docs/screens/pad-overlay-sidebyside.jpg" alt="Side-by-side floating overlay over another AI app"><br>
       <sub><b>任意应用上层随手追问</b><br>半透明悬浮窗不挡主界面 · 一键复制/划选</sub>
     </td>
-    <td width="33%" align="center">
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screens/pad-usage-heatmap.jpg" alt="Token usage heatmap and live quota dashboard"><br>
+      <sub><b>Token 热力图 + 实时额度监控</b><br>每日/每周/累计活动统计 · 5h/周额度重置总览</sub>
+    </td>
+    <td width="50%" align="center">
       <img src="docs/screens/pad-auto-plot-nyquist.jpg" alt="Auto-generated matplotlib Nyquist plot"><br>
       <sub><b>自动画图直观对照</b><br>本地 Python / matplotlib 实时出图</sub>
     </td>
